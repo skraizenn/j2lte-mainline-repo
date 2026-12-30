@@ -29,3 +29,12 @@ Proprietary Broadcom firmware blobs are intentionally excluded from this public 
 - `brcmfmac43430-sdio.bin` (WiFi firmware)
 - `brcmfmac43430-sdio.txt` (WiFi NVRAM)
 - `BCM43430A1.hcd` (Bluetooth patchram, renamed from `bcm43438A1_*.hcd`)
+
+## Linux 7.4.0 Port (`linux-7.4/`)
+Full Exynos 3475 + SM-J200F port rebased onto upstream **`torvalds/linux` `v7.4`** (`87b69755cfd30f028f8f8822a7f1ea88036f7d88`).
+Verified on real hardware:
+- 4/4 Cortex-A7 SMP + L1/L2 D-Cache (`Linux samsung-j2lte 7.4.0-dirty #1 SMP PREEMPT armv7l`)
+- microSD R/W (`mmcblk0p1`) and internal eMMC read (`mmcblk2p1..p23`, all 23 GPT partitions)
+- WiFi (`BCM43430/1`, `brcmfmac`) and Bluetooth (`BCM43438`, `UP RUNNING`, `build 0112`, 249/249 cmds, 0 errors)
+- Touchscreen (`Zinitix BT431`), hardware buttons (`gpio_keys`), battery gauge (`SM5703`), `reboot`/`poweroff`
+- Mali-T720 GPU (`panfrost`, `/dev/dri/renderD128`) and Phosh 0.59
