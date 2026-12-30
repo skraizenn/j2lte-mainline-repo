@@ -1,0 +1,154 @@
+diff --git a/arch/arm/boot/compressed/Makefile b/arch/arm/boot/compressed/Makefile
+index 6bca03c0c..8e0224468 100644
+--- a/arch/arm/boot/compressed/Makefile
++++ b/arch/arm/boot/compressed/Makefile
+@@ -17,6 +17,8 @@ endif
+ # string library code (-Os is enforced to keep it much smaller)
+ OBJS		+= string.o
+ CFLAGS_string.o	:= -Os
++CFLAGS_decompress.o	+= -mno-unaligned-access
++CFLAGS_misc.o		+= -mno-unaligned-access
+ 
+ ifeq ($(CONFIG_ARM_VIRT_EXT),y)
+ OBJS		+= hyp-stub.o
+diff --git a/arch/arm/boot/compressed/head.S b/arch/arm/boot/compressed/head.S
+index 9f406e9c0..cdad6305f 100644
+--- a/arch/arm/boot/compressed/head.S
++++ b/arch/arm/boot/compressed/head.S
+@@ -229,6 +229,14 @@ start:
+ 		mov	r7, r1			@ save architecture ID
+ 		mov	r8, r2			@ save atags pointer
+ 
++		/* Allow unaligned accesses + enable I-cache safely (no MMU/D-cache) */
++		mrc	p15, 0, r0, c1, c0, 0
++		bic	r0, r0, #2		@ clear SCTLR.A
++		orr	r0, r0, #(1 << 22)	@ set SCTLR.U
++		orr	r0, r0, #(1 << 12)	@ set SCTLR.I (I-cache)
++		mcr	p15, 0, r0, c1, c0, 0
++		isb
++
+ #ifndef CONFIG_CPU_V7M
+ 		/*
+ 		 * Booting from Angel - need to enter SVC mode and disable
+@@ -325,8 +333,8 @@ not_angel:
+ 		ldrcc	r0, .Lheadroom
+ 		addcc	r0, r0, pc
+ 		cmpcc	r4, r0
+-		orrcc	r4, r4, #1		@ remember we skipped cache_on
+-		blcs	cache_on
++		orr	r4, r4, #1		@ skip cache_on (hangs on Exynos 3475 S-Boot)
++		@ blcs	cache_on
+ 
+ restart:	adr	r0, LC1
+ 		ldr	sp, [r0]
+@@ -618,7 +626,7 @@ not_relocated:	mov	r0, #0
+ 		 */
+ 		tst	r4, #1
+ 		bic	r4, r4, #1
+-		blne	cache_on
++		@ blne	cache_on	@ skip cache_on (hangs on Exynos 3475 S-Boot)
+ 
+ /*
+  * The C runtime environment should now be setup sufficiently.
+@@ -637,8 +645,8 @@ not_relocated:	mov	r0, #0
+ 
+ 		mov	r0, r4			@ start of inflated image
+ 		add	r1, r1, r0		@ end of inflated image
+-		bl	cache_clean_flush
+-		bl	cache_off
++		@ bl	cache_clean_flush
++		@ bl	cache_off
+ 
+ #ifdef CONFIG_ARM_VIRT_EXT
+ 		mrs	r0, spsr		@ Get saved CPU boot mode
+@@ -1432,6 +1440,16 @@ __hyp_reentry_vectors:
+ #endif /* CONFIG_ARM_VIRT_EXT */
+ 
+ __enter_kernel:
++		/* Invalidate I-cache + BP and disable SCTLR.I before jumping to kernel */
++		mov	r0, #0
++		mcr	p15, 0, r0, c7, c5, 0	@ invalidate entire I-cache
++		mcr	p15, 0, r0, c7, c5, 6	@ invalidate branch predictor
++		mrc	p15, 0, r0, c1, c0, 0
++		bic	r0, r0, #(1 << 12)	@ disable SCTLR.I
++		mcr	p15, 0, r0, c1, c0, 0
++		dsb
++		isb
++
+ 		mov	r0, #0			@ must be 0
+ 		mov	r1, r7			@ restore architecture number
+ 		mov	r2, r8			@ restore atags pointer
+diff --git a/arch/arm/boot/dts/samsung/Makefile b/arch/arm/boot/dts/samsung/Makefile
+index 3492cac2a..efc8e58aa 100644
+--- a/arch/arm/boot/dts/samsung/Makefile
++++ b/arch/arm/boot/dts/samsung/Makefile
+@@ -3,6 +3,7 @@ dtb-$(CONFIG_ARCH_EXYNOS3) += \
+ 	exynos3250-artik5-eval.dtb \
+ 	exynos3250-monk.dtb \
+ 	exynos3250-rinato.dtb \
++	exynos3475-j2lte.dtb \
+ 	exynos3475-xcover3velte.dtb
+ dtb-$(CONFIG_ARCH_EXYNOS4) += \
+ 	exynos4210-i9100.dtb \
+diff --git a/arch/arm/boot/dts/samsung/exynos3475-pinctrl.dtsi b/arch/arm/boot/dts/samsung/exynos3475-pinctrl.dtsi
+index c6e98933e..4583e1d3d 100644
+--- a/arch/arm/boot/dts/samsung/exynos3475-pinctrl.dtsi
++++ b/arch/arm/boot/dts/samsung/exynos3475-pinctrl.dtsi
+@@ -8,7 +8,7 @@
+  */
+ 
+ #include <dt-bindings/interrupt-controller/arm-gic.h>
+-#include <dt-bindings/pinctrl/samsung.h>
++#include "../../../../arm64/boot/dts/exynos/exynos-pinctrl.h"
+ 
+ &pinctrl_alive {
+ 	gpa0: gpa0-gpio-bank {
+diff --git a/arch/arm/kernel/head.S b/arch/arm/kernel/head.S
+index 1ec35f065..f4de8470d 100644
+--- a/arch/arm/kernel/head.S
++++ b/arch/arm/kernel/head.S
+@@ -465,6 +465,9 @@ __enable_mmu:
+ #ifdef CONFIG_CPU_DCACHE_DISABLE
+ 	bic	r0, r0, #CR_C
+ #endif
++	bic	r0, r0, #CR_C		@ Exynos 3475 S-Boot: D-cache hang workaround
++	bic	r0, r0, #(1 << 28)	@ Exynos 3475 S-Boot: clear SCTLR.TRE
++	bic	r4, r4, #0x7F		@ Exynos 3475 S-Boot: pure non-cacheable TTBR0
+ #ifdef CONFIG_CPU_BPREDICT_DISABLE
+ 	bic	r0, r0, #CR_Z
+ #endif
+@@ -474,7 +477,7 @@ __enable_mmu:
+ #ifdef CONFIG_ARM_LPAE
+ 	mcrr	p15, 0, r4, r5, c2		@ load TTBR0
+ #else
+-	mov	r5, #DACR_INIT
++	mvn	r5, #0				@ Exynos 3475 S-Boot: DACR = all manager
+ 	mcr	p15, 0, r5, c3, c0, 0		@ load domain access register
+ 	mcr	p15, 0, r4, c2, c0, 0		@ load page table pointer
+ #endif
+diff --git a/drivers/usb/dwc2/platform.c b/drivers/usb/dwc2/platform.c
+index 7b84416df..ce9eb84d1 100644
+--- a/drivers/usb/dwc2/platform.c
++++ b/drivers/usb/dwc2/platform.c
+@@ -439,6 +439,21 @@ static int dwc2_driver_probe(struct platform_device *dev)
+ 	struct resource *res;
+ 	int retval;
+ 
++	/* Exynos 3475: un-isolate USB2 PHY in PMU and enable OTG PHY clock mux */
++	if (of_machine_is_compatible("samsung,exynos3475")) {
++		void __iomem *pmu_usb = ioremap(0x10460738, 4);
++		void __iomem *cmu_mux = ioremap(0x13730220, 4);
++		if (pmu_usb) {
++			writel(1, pmu_usb);
++			iounmap(pmu_usb);
++		}
++		if (cmu_mux) {
++			writel(readl(cmu_mux) | (1 << 26), cmu_mux);
++			iounmap(cmu_mux);
++		}
++		msleep(10);
++	}
++
+ 	hsotg = devm_kzalloc(&dev->dev, sizeof(*hsotg), GFP_KERNEL);
+ 	if (!hsotg)
+ 		return -ENOMEM;

@@ -1,0 +1,6 @@
+*.img
+*.win
+*.bin.bak
+*.tar.gz
+__pycache__/
+.DS_Store

@@ -1,0 +1,70 @@
+# Reference: <https://postmarketos.org/vendorkernel>
+# Kernel config based on: exynos_defconfig (ivoszbg/linux v6.10rc7-exynos3475)
+pkgname=linux-samsung-j2lte-mainline
+pkgver=6.10_rc7
+pkgrel=0
+pkgdesc="Samsung Galaxy J2 (2015) SM-J200F mainline kernel fork"
+arch="armv7"
+_carch="arm"
+_flavor="samsung-j2lte-mainline"
+url="https://github.com/ivoszbg/linux"
+license="GPL-2.0-only"
+options="!strip !check !tracedeps pmb:cross-native pmb:kconfigcheck-community"
+makedepends="
+	bash
+	bc
+	bison
+	devicepkg-dev
+	findutils
+	flex
+	openssl-dev
+	perl
+	python3
+"
+
+# Source
+_repository="linux"
+_commit="dee7e914e7da210366173f88353be8a23eb08754"
+_config="config-$_flavor.$arch"
+source="
+	$pkgname-$_commit.tar.gz::https://github.com/ivoszbg/$_repository/archive/$_commit.tar.gz
+	$_config
+	0001-exynos3475-j2lte-mainline.patch
+	exynos3475-j2lte.dts
+	sm5703_fuelgauge.c
+"
+builddir="$srcdir/$_repository-$_commit"
+_outdir="out"
+
+prepare() {
+	default_prepare
+	cp "$srcdir/exynos3475-j2lte.dts" \
+		"$builddir/arch/arm/boot/dts/samsung/exynos3475-j2lte.dts"
+	cp "$srcdir/sm5703_fuelgauge.c" \
+		"$builddir/drivers/power/supply/sm5703_fuelgauge.c"
+	REPLACE_GCCH=0 . downstreamkernel_prepare
+}
+
+build() {
+	unset LDFLAGS
+	make O="$_outdir" ARCH="$_carch" CC="${CC:-gcc}" \
+		KBUILD_BUILD_VERSION="$((pkgrel + 1 ))-postmarketOS" \
+		zImage samsung/exynos3475-j2lte.dtb
+}
+
+package() {
+	mkdir -p "$pkgdir"/boot
+	install -Dm644 "$builddir/$_outdir/arch/$_carch/boot/zImage" \
+		"$pkgdir/boot/vmlinuz"
+	install -Dm644 "$builddir/$_outdir/arch/$_carch/boot/dts/samsung/exynos3475-j2lte.dtb" \
+		"$pkgdir/boot/dtbs/exynos3475-j2lte.dtb"
+	install -D "$builddir/$_outdir/include/config/kernel.release" \
+		"$pkgdir/usr/share/kernel/$_flavor/kernel.release"
+}
+sha512sums="
+9e2d36372bbfdf24bdc69233aa59c14f761eab4380978b5227a424e2fd23e912390c8f5692abdba4b237a6646f27ffcf45106b83c59014bee85d5f67c4d9c4f4  linux-samsung-j2lte-mainline-dee7e914e7da210366173f88353be8a23eb08754.tar.gz
+eef4c9eb3e66e42ff34d20e0cd79fc2579625959ec45ec213d2a64135a2bdd6442eb87b574e69545280f1fd7cea7f65995b0051cd3671de96d65b23b9f2aaa1c  config-samsung-j2lte-mainline.armv7
+10bd59832a5ce0abe99e335fc5cb76dae40a8c29649f7f3e9bc5d31eac693a845eb408bee422b9b8b26f8a362cd6d20acdd08942287b823b1655b6d1b6ad1dfb  0001-exynos3475-j2lte-mainline.patch
+a8b34ea384fd816ace52b47ef3948c5f187553e78c358621fa4fefceec598e6ebb619910b547d87a667c4c26ce84a8bee60219479acd511d7099bcaeb343ca22  exynos3475-j2lte.dts
+227bb129512fe799c948583be872d9b220800e37e893b93a7762b1136125f6826811b883abd53ee2485d9e934ea48a909e712f670771f390351d8519cb4bb2b6  sm5703_fuelgauge.c
+"

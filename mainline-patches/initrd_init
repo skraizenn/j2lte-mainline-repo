@@ -1,0 +1,86 @@
+#!/bin/sh
+/bin/busybox mount -t proc proc /proc
+/bin/busybox mount -t sysfs sys /sys
+/bin/busybox mount -t devtmpfs dev /dev
+if [ ! -c /dev/console ]; then
+	/bin/busybox mknod -m 600 /dev/console c 5 1
+fi
+if [ ! -c /dev/tty0 ]; then
+	/bin/busybox mknod -m 600 /dev/tty0 c 4 0
+fi
+exec </dev/console >/dev/console 2>&1
+
+echo "=== MAINLINE SD -> ICEWM ==="
+i=0
+SD_DEV=""
+while [ -z "$SD_DEV" ] && [ "$i" -lt 6 ]; do
+	for d in /dev/mmcblk0p1; do
+		if [ -b "$d" ]; then
+			SD_DEV="$d"
+			break
+		fi
+	done
+	if [ -z "$SD_DEV" ]; then
+		echo "waiting for SD... $i"
+		/bin/busybox sleep 1
+	fi
+	i=$((i + 1))
+done
+
+if [ -z "$SD_DEV" ]; then
+	echo "ERROR: microSD rootfs partition not found!"
+	/bin/busybox cat /proc/partitions
+	echo "=== IP LINK ==="
+	/bin/busybox ip link 2>&1 || /bin/busybox ifconfig -a 2>&1
+	echo "=== MSHC IRQS ==="
+	/bin/busybox grep -iE 'dw-mci|mshc|mmc|1355|1356' /proc/interrupts 2>&1
+	echo "=== J2-TX / BRCM ==="
+	/bin/busybox dmesg | /bin/busybox grep -iE 'j2-tx|j2-storm|brcm|wlan|htclk' | /bin/busybox tail -n 16
+	echo "=== MMC0/MMC1 ==="
+	/bin/busybox dmesg | /bin/busybox grep -iE '13560000|mmc0:' | /bin/busybox tail -n 10
+	while true; do /bin/busybox sleep 60; done
+fi
+
+/bin/busybox mkdir -p /newroot
+echo "Mounting $SD_DEV (rw)..."
+if ! /bin/busybox mount -t ext4 -o rw,relatime "$SD_DEV" /newroot; then
+	echo "ERROR: mount $SD_DEV failed!"
+	while true; do /bin/busybox sleep 60; done
+fi
+
+/bin/busybox mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs /newroot/run 2>/dev/null
+/bin/busybox mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /newroot/tmp 2>/dev/null
+
+# Override /etc/init.d/root without touching SD card (fixes circular dep with localmount)
+/bin/busybox cat > /newroot/run/root.init <<'EOF'
+#!/sbin/openrc-run
+depend() {
+	provide root
+}
+start() {
+	return 0
+}
+EOF
+/bin/busybox chmod 755 /newroot/run/root.init
+/bin/busybox mount --bind /newroot/run/root.init /newroot/etc/init.d/root
+
+# Disable j2-powerbtn daemon without touching SD card (power/vol/home gpio_keys stay enabled)
+if [ -f /newroot/etc/init.d/j2-powerbtn ]; then
+	/bin/busybox cat > /newroot/run/j2-powerbtn.init <<'EOF'
+#!/sbin/openrc-run
+start() {
+	return 0
+}
+EOF
+	/bin/busybox chmod 755 /newroot/run/j2-powerbtn.init
+	/bin/busybox mount --bind /newroot/run/j2-powerbtn.init /newroot/etc/init.d/j2-powerbtn
+fi
+
+/bin/busybox mount --move /proc /newroot/proc
+/bin/busybox mount --move /sys /newroot/sys
+/bin/busybox mount --move /dev /newroot/dev
+
+echo "Starting OpenRC + IceWM..."
+exec /bin/busybox switch_root /newroot /sbin/init
+echo "ERROR: switch_root failed!"
+while true; do /bin/busybox sleep 60; done
