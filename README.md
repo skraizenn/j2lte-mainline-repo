@@ -18,10 +18,13 @@ Mainline Linux `6.10-rc7` (`ivoszbg/linux`, `dee7e914e7da210366173f88353be8a23eb
 ## Known Issues / WIP
 - **USB gadget (`dwc2@13580000`)**: 16-bit UTMI (`USBTRDTIM=5`). Chirp + `SETUP` DMA (`GET_DESCRIPTOR`) + `EP0 IN` DMA into TX FIFO (`DTXFSTS=0x2fb`, +20 B) all work; host gets `error -71 (EPROTO)` in both HS and FS before TX leaves FIFO (`DIEPINT=0xc0`, `PKTCNT=1`).
 - **Native display (`exynos-drm` `decon@14830000` + `dsi@14800000` + `s6e88a0-ams452ef01`)**:
-  - `cmu_dispaud` (`0x14870000`, usermux gate bit `26 -> 12` fixed in `clk-exynos3475.c`) works cleanly.
-  - `decon@14830000` matches `samsung,exynos7580-decon` (`VIDW_BUF_START=0x880`, clocks `137.5/137.5/45.8/37.5 MHz`, `GIC_SPI 196` IRQ 228).
-  - Panel: `s6e88a0-ams452ef01` (`540×960`, `gpd0-5` power, `gpd2-2` reset).
-  - `decon_clear_channels()` turns off S-Boot scanout; `exynos_drm_bind` hangs at Samsung logo without serial UART debug.
+  - **WORKING on Linux `7.4.0`!** (`/dev/dri/card0`, `DSI-1`, `540×960`, `58mm × 104mm`, continuous page-flips `0x59500000 <-> 0x59700000`, `GIC-0 228` `drm_decon` VSYNC IRQ firing continuously, Phosh 0.59 + Touch verified on real hardware).
+  - Exact Exynos 3475 fixes applied:
+    - `clk-exynos3475.c`: converted the 5 `CMU_DISPAUD` `USERMUX` clocks (`0x14870200..0x210`) to read-only `FFACTOR(..., 1, 1)` (writing `0x14870200` hangs the bus) and kept `CLK_IGNORE_UNUSED`.
+    - `exynos7_drm_decon.c`: switched to `writel_relaxed()`/`readl_relaxed()` (because `arm_heavy_mb()` in `writel()` drops writes to `0x14830000`), write `VIDCON0=0x3` first, restore `win=0` OSD geometry & `WHOLE_X/Y`, keep `VIDINTCON0=0x8801` enabled (`decon_disable_vblank()` no-op), flush CPU cache via `dma_sync_single_for_device()`, keep `DECON` clocks on in suspend, and remove `WINCONx_TRIPLE_BUF_MODE`.
+    - `samsung-dsim.c`: keep S-Boot DSIM/PHY state and clocks alive (no-op suspend/resume/init/atomic_enable) to avoid APB bus hangs.
+    - `panel-samsung-s6e88a0-ams452ef01.c`: request reset GPIO as `GPIOD_OUT_HIGH`, no-op `prepare()`, use exact `stock_j2lte.dts` timings (`hbp=36, hfp=55, hsa=4, vbp=9, vfp=14, vsa=1, 37490 kHz, 58×104 mm`).
+    - `exynos_drm_gem.c`: `EXYNOS_BO_CACHABLE` + `remap_pfn_range(..., vma_get_page_prot(vma))` to prevent `SIGBUS` / alignment traps under `pixman` on non-coherent ARMv7.
 - **Charger/MUIC (`SM5703`)**: Hardware charges autonomously; no mainline driver yet.
 
 ## Firmware (Not Included in Repo)
@@ -33,8 +36,9 @@ Proprietary Broadcom firmware blobs are intentionally excluded from this public 
 ## Linux 7.4.0 Port (`linux-7.4/`)
 Full Exynos 3475 + SM-J200F port rebased onto upstream **`torvalds/linux` `v7.4`** (`87b69755cfd30f028f8f8822a7f1ea88036f7d88`).
 Verified on real hardware:
-- 4/4 Cortex-A7 SMP + L1/L2 D-Cache (`Linux samsung-j2lte 7.4.0-dirty #1 SMP PREEMPT armv7l`)
+- 4/4 Cortex-A7 SMP + L1/L2 D-Cache (`Linux samsung-j2lte 7.4.0-dirty armv7l`)
 - microSD R/W (`mmcblk0p1`) and internal eMMC read (`mmcblk2p1..p23`, all 23 GPT partitions)
 - WiFi (`BCM43430/1`, `brcmfmac`) and Bluetooth (`BCM43438`, `UP RUNNING`, `build 0112`, 249/249 cmds, 0 errors)
 - Touchscreen (`Zinitix BT431`), hardware buttons (`gpio_keys`), battery gauge (`SM5703`), `reboot`/`poweroff`
-- Mali-T720 GPU (`panfrost`, `/dev/dri/renderD128`) and Phosh 0.59
+- Mali-T720 GPU (`panfrost 1.7.0`, `/dev/dri/renderD129`)
+- **Native `exynos-drm` (`card0`, `DSI-1`, `DECON` + `DSIM` + `s6e88a0-ams452ef01` + `GIC-0 228` VSYNC IRQ) running Phosh 0.59 + Touch**

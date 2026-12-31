@@ -266,21 +266,24 @@ static const struct samsung_div_clock dispaud_div_clks[] __initconst = {
 	DIV(CLK_DOUT_SCLK_MIXER_AUD, "dout_sclk_mixer_aud", "mout_sclk_mi2s_aud_user", CLK_CON_DIV_SCLK_MIXER_AUD, 0, 4),
 };
 
+static const struct samsung_fixed_factor_clock dispaud_fixed_factor_clks[] __initconst = {
+	FFACTOR(CLK_MOUT_ACLK_DISPAUD_133_USER, "mout_aclk_dispaud_133_user", "aclk_dispaud_133", 1, 1, 0),
+	FFACTOR(CLK_MOUT_SCLK_DECON_INT_VCLK_USER, "mout_sclk_decon_int_vclk_user", "sclk_decon_int_vclk_i", 1, 1, 0),
+	FFACTOR(CLK_MOUT_SCLK_DECON_INT_ECLK_USER, "mout_sclk_decon_int_eclk_user", "sclk_decon_int_eclk_i", 1, 1, 0),
+	FFACTOR(0, "mout_phyclk_mipi_phy_m_txbyteclkhs_m4s4_user", "phyclk_mipi_phy_m_txbyteclkhs_m4s4", 1, 1, 0),
+	FFACTOR(0, "mout_phyclk_mipi_phy_m_rxclkesc0_m4s4_user", "phyclk_mipi_phy_m_rxclkesc0_m4s4", 1, 1, 0),
+};
+
 static const struct samsung_gate_clock dispaud_gate_clks[] __initconst = {
-	GATE(CLK_MOUT_ACLK_DISPAUD_133_USER, "mout_aclk_dispaud_133_user", "aclk_dispaud_133", CLK_CON_MUX_ACLK_DISPAUD_133_USER, 12, 0, 0), /* gated usermux clocks */
-	GATE(CLK_MOUT_SCLK_DECON_INT_VCLK_USER, "mout_sclk_decon_int_vclk_user", "sclk_decon_int_vclk_i", CLK_CON_MUX_SCLK_DECON_INT_VCLK_USER, 12, 0, 0),
-	GATE(CLK_MOUT_SCLK_DECON_INT_ECLK_USER, "mout_sclk_decon_int_eclk_user", "sclk_decon_int_eclk_i", CLK_CON_MUX_SCLK_DECON_INT_ECLK_USER, 12, 0, 0),
-	GATE(0, "mout_phyclk_mipi_phy_m_txbyteclkhs_m4s4_user", "phyclk_mipi_phy_m_txbyteclkhs_m4s4", CLK_CON_MUX_PHYCLK_MIPI_PHY_M_TXBYTECLKHS_M4S4_USER, 0, 0, 0),
-	GATE(0, "mout_phyclk_mipi_phy_m_rxclkesc0_m4s4_user", "phyclk_mipi_phy_m_rxclkesc0_m4s4", CLK_CON_MUX_PHYCLK_MIPI_PHY_M_RXCLKESC0_M4S4_USER, 0, 0, 0),
 	GATE(CLK_MOUT_SCLK_MI2S_AUD_USER, "mout_sclk_mi2s_aud_user", "sclk_aud_300", CLK_CON_MUX_SCLK_MI2S_AUD_USER, 26, 0, 0),
-	GATE(CLK_ACLK_DISPAUD_133_PCLK_DISPAUD_P, "aclk_dispaud_133_pclk_dispaud_p", "mout_aclk_dispaud_133_user", CLK_ENABLE_ACLK_DISPAUD_133, 4, 0, 0),
+	GATE(CLK_ACLK_DISPAUD_133_PCLK_DISPAUD_P, "aclk_dispaud_133_pclk_dispaud_p", "mout_aclk_dispaud_133_user", CLK_ENABLE_ACLK_DISPAUD_133, 4, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_ACLK_DISPAUD_133_ACLK_AUD, "aclk_dispaud_133_aclk_aud", "mout_aclk_dispaud_133_user", CLK_ENABLE_ACLK_DISPAUD_133, 3, 0, 0),
-	GATE(CLK_ACLK_DISPAUD_133_ACLK_DISP, "aclk_dispaud_133_aclk_disp", "mout_aclk_dispaud_133_user", CLK_ENABLE_ACLK_DISPAUD_133, 2, 0, 0),
-	GATE(CLK_ACLK_DISPAUD_133_ACLK_DISPAUD_D, "aclk_dispaud_133_aclk_dispaud_d", "mout_aclk_dispaud_133_user", CLK_ENABLE_ACLK_DISPAUD_133, 1, 0, 0),
+	GATE(CLK_ACLK_DISPAUD_133_ACLK_DISP, "aclk_dispaud_133_aclk_disp", "mout_aclk_dispaud_133_user", CLK_ENABLE_ACLK_DISPAUD_133, 2, CLK_IGNORE_UNUSED, 0),
+	GATE(CLK_ACLK_DISPAUD_133_ACLK_DISPAUD_D, "aclk_dispaud_133_aclk_dispaud_d", "mout_aclk_dispaud_133_user", CLK_ENABLE_ACLK_DISPAUD_133, 1, CLK_IGNORE_UNUSED, 0),
 	GATE(0, "aclk_dispaud_133_aclk_ppmu", "mout_aclk_dispaud_133_user", CLK_ENABLE_ACLK_DISPAUD_133, 0, 0, 0),
 	GATE(0, "aclk_dispaud_133_secure_cfw_aclk_cfw", "mout_aclk_dispaud_133_user", CLK_ENABLE_ACLK_DISPAUD_133_SECURE_CFW, 0, 0, 0),
-	GATE(CLK_SCLK_DISP_DECON_INT_VCLK, "sclk_disp_decon_int_vclk", "dout_sclk_decon_int_vclk", CLK_ENABLE_SCLK_DECON_INT_VCLK, 0, 0, 0),
-	GATE(CLK_SCLK_DISP_DECON_INT_ECLK, "sclk_disp_decon_int_eclk", "dout_sclk_decon_int_eclk", CLK_ENABLE_SCLK_DECON_INT_ECLK, 0, 0, 0),
+	GATE(CLK_SCLK_DISP_DECON_INT_VCLK, "sclk_disp_decon_int_vclk", "dout_sclk_decon_int_vclk", CLK_ENABLE_SCLK_DECON_INT_VCLK, 0, CLK_IGNORE_UNUSED, 0),
+	GATE(CLK_SCLK_DISP_DECON_INT_ECLK, "sclk_disp_decon_int_eclk", "dout_sclk_decon_int_eclk", CLK_ENABLE_SCLK_DECON_INT_ECLK, 0, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_PHYCLK_MIPI_PHY_M_TXBYTECLKHS_M4S4_PHYCLK_DSI_LINK0_BITCLKDIV8, "phyclk_mipi_phy_m_txbyteclkhs_m4s4_phyclk_dsi_link0_bitclkdiv8", "mout_phyclk_mipi_phy_m_txbyteclkhs_m4s4_user", CLK_ENABLE_PHYCLK_MIPI_PHY_M_TXBYTECLKHS_M4S4, 0, 0, 0),
 	GATE(CLK_PHYCLK_MIPI_PHY_M_RXCLKESC0_M4S4_PHYCLK_DSI_LINK0_RXCLKESC0, "phyclk_mipi_phy_m_rxclkesc0_m4s4_phyclk_dsi_link0_rxclkesc0", "mout_phyclk_mipi_phy_m_rxclkesc0_m4s4_user", CLK_ENABLE_PHYCLK_MIPI_PHY_M_RXCLKESC0_M4S4, 0, 0, 0),
 	GATE(CLK_SCLK_MI2S_AUD_SCLK_MI2S_I2SCODCLKI, "sclk_mi2s_aud_sclk_mi2s_i2scodclki", "dout_sclk_mi2s_aud", CLK_ENABLE_SCLK_MI2S_AUD, 0, 0, 0),
@@ -294,6 +297,8 @@ static const struct samsung_gate_clock dispaud_gate_clks[] __initconst = {
 static const struct samsung_cmu_info dispaud_cmu_info __initconst = {
 	.fixed_clks		= dispaud_fixed_rate_clks,
 	.nr_fixed_clks		= ARRAY_SIZE(dispaud_fixed_rate_clks),
+	.fixed_factor_clks	= dispaud_fixed_factor_clks,
+	.nr_fixed_factor_clks	= ARRAY_SIZE(dispaud_fixed_factor_clks),
 	.mux_clks		= dispaud_mux_clks,
 	.nr_mux_clks		= ARRAY_SIZE(dispaud_mux_clks),
 	.div_clks		= dispaud_div_clks,

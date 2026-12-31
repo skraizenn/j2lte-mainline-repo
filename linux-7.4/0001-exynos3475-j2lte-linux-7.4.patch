@@ -429,6 +429,724 @@ index 2457cf47c..b3a52eb1a 100644
  	pll_2650x,
  	pll_2650xx,
  	pll_1417x,
+diff --git a/drivers/gpu/drm/bridge/samsung-dsim.c b/drivers/gpu/drm/bridge/samsung-dsim.c
+index 480e568dd..f0ade1c6c 100644
+--- a/drivers/gpu/drm/bridge/samsung-dsim.c
++++ b/drivers/gpu/drm/bridge/samsung-dsim.c
+@@ -1616,6 +1616,10 @@ static void samsung_dsim_disable_irq(struct samsung_dsim *dsi)
+ 
+ static int samsung_dsim_init(struct samsung_dsim *dsi)
+ {
++	/* Keep S-Boot initialized DSIM/PHY intact on Exynos 3475 */
++	dsi->state |= DSIM_STATE_INITIALIZED;
++	return 0;
++
+ 	const struct samsung_dsim_driver_data *driver_data = dsi->driver_data;
+ 
+ 	if (dsi->state & DSIM_STATE_INITIALIZED)
+@@ -1669,11 +1673,8 @@ static void samsung_dsim_atomic_pre_enable(struct drm_bridge *bridge,
+ static void samsung_dsim_atomic_enable(struct drm_bridge *bridge,
+ 				       struct drm_atomic_commit *state)
+ {
++	/* Keep S-Boot DSIM video output running untouched */
+ 	struct samsung_dsim *dsi = bridge_to_dsi(bridge);
+-
+-	samsung_dsim_set_display_mode(dsi);
+-	samsung_dsim_set_display_enable(dsi, true);
+-
+ 	dsi->state |= DSIM_STATE_VIDOUT_AVAILABLE;
+ }
+ 
+@@ -2227,7 +2228,7 @@ static int samsung_dsim_suspend(struct device *dev)
+ 	if (dsi->state & DSIM_STATE_INITIALIZED) {
+ 		dsi->state &= ~DSIM_STATE_INITIALIZED;
+ 
+-		samsung_dsim_disable_clock(dsi);
++		/* samsung_dsim_disable_clock(dsi); */
+ 
+ 		samsung_dsim_disable_irq(dsi);
+ 	}
+@@ -2236,7 +2237,8 @@ static int samsung_dsim_suspend(struct device *dev)
+ 
+ 	phy_power_off(dsi->phy);
+ 
+-	clk_bulk_disable_unprepare(driver_data->num_clks, driver_data->clk_data);
++	/* Keep DISPAUD bus clock enabled to avoid APB bus hang */
++	/* clk_bulk_disable_unprepare(driver_data->num_clks, driver_data->clk_data); */
+ 
+ 	ret = regulator_bulk_disable(ARRAY_SIZE(dsi->supplies), dsi->supplies);
+ 	if (ret < 0)
+@@ -2247,33 +2249,8 @@ static int samsung_dsim_suspend(struct device *dev)
+ 
+ static int samsung_dsim_resume(struct device *dev)
+ {
+-	struct samsung_dsim *dsi = dev_get_drvdata(dev);
+-	const struct samsung_dsim_driver_data *driver_data = dsi->driver_data;
+-	int ret;
+-
+-	ret = regulator_bulk_enable(ARRAY_SIZE(dsi->supplies), dsi->supplies);
+-	if (ret < 0) {
+-		dev_err(dsi->dev, "cannot enable regulators %d\n", ret);
+-		return ret;
+-	}
+-
+-	ret = clk_bulk_prepare_enable(driver_data->num_clks, driver_data->clk_data);
+-	if (ret < 0)
+-		goto err_clk;
+-
+-	ret = phy_power_on(dsi->phy);
+-	if (ret < 0) {
+-		dev_err(dsi->dev, "cannot enable phy %d\n", ret);
+-		goto err_clk;
+-	}
+-
++	/* Keep bootloader/userspace DISPAUD clock state untouched */
+ 	return 0;
+-
+-err_clk:
+-	clk_bulk_disable_unprepare(driver_data->num_clks, driver_data->clk_data);
+-	regulator_bulk_disable(ARRAY_SIZE(dsi->supplies), dsi->supplies);
+-
+-	return ret;
+ }
+ 
+ const struct dev_pm_ops samsung_dsim_pm_ops = {
+diff --git a/drivers/gpu/drm/exynos/exynos7_drm_decon.c b/drivers/gpu/drm/exynos/exynos7_drm_decon.c
+index 3ab5d3586..dae496c6f 100644
+--- a/drivers/gpu/drm/exynos/exynos7_drm_decon.c
++++ b/drivers/gpu/drm/exynos/exynos7_drm_decon.c
+@@ -8,6 +8,8 @@
+  */
+ 
+ #include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/dma-mapping.h>
+ #include <linux/component.h>
+ #include <linux/kernel.h>
+ #include <linux/of.h>
+@@ -122,12 +124,12 @@ static void decon_shadow_protect_win(struct decon_context *ctx,
+ 
+ 	bits = SHADOWCON_WINx_PROTECT(shift, win);
+ 
+-	val = readl(ctx->regs + SHADOWCON);
++	val = readl_relaxed(ctx->regs + SHADOWCON);
+ 	if (protect)
+ 		val |= bits;
+ 	else
+ 		val &= ~bits;
+-	writel(val, ctx->regs + SHADOWCON);
++	writel_relaxed(val, ctx->regs + SHADOWCON);
+ }
+ 
+ static void decon_wait_for_vblank(struct decon_context *ctx)
+@@ -151,22 +153,22 @@ static void decon_clear_channels(struct decon_context *ctx)
+ 
+ 	/* Check if any channel is enabled. */
+ 	for (win = 0; win < WINDOWS_NR; win++) {
+-		val = readl(ctx->regs + WINCON(win));
++		val = readl_relaxed(ctx->regs + WINCON(win));
+ 
+ 		if (val & WINCONx_ENWIN) {
+ 			decon_shadow_protect_win(ctx, win, true);
+ 
+ 			val &= ~WINCONx_ENWIN;
+-			writel(val, ctx->regs + WINCON(win));
++			writel_relaxed(val, ctx->regs + WINCON(win));
+ 			ch_enabled = 1;
+ 
+ 			decon_shadow_protect_win(ctx, win, false);
+ 		}
+ 	}
+ 
+-	val = readl(ctx->regs + DECON_UPDATE);
++	val = readl_relaxed(ctx->regs + DECON_UPDATE);
+ 	val |= DECON_UPDATE_STANDALONE_F;
+-	writel(val, ctx->regs + DECON_UPDATE);
++	writel_relaxed(val, ctx->regs + DECON_UPDATE);
+ 
+ 	/* Wait for vsync, as disable channel takes effect at next vsync */
+ 	if (ch_enabled)
+@@ -178,7 +180,7 @@ static int decon_ctx_initialize(struct decon_context *ctx,
+ {
+ 	ctx->drm_dev = drm_dev;
+ 
+-	decon_clear_channels(ctx);
++	/* decon_clear_channels(ctx); */
+ 
+ 	return exynos_drm_register_dma(drm_dev, ctx->dev, &ctx->dma_priv);
+ }
+@@ -201,66 +203,37 @@ static u32 decon_calc_clkdiv(struct decon_context *ctx,
+ 	return (clkdiv < 0x100) ? clkdiv : 0xff;
+ }
+ 
+-static void decon_commit(struct exynos_drm_crtc *crtc)
++static void j2_decon_hw_init_if_stopped(struct decon_context *ctx)
+ {
+-	struct decon_context *ctx = crtc->ctx;
+-	struct drm_display_mode *mode = &crtc->base.state->adjusted_mode;
+-	u32 val, clkdiv;
+-
+-	/* nothing to do if we haven't set the mode yet */
+-	if (mode->htotal == 0 || mode->vtotal == 0)
++	if (readl_relaxed(ctx->regs + VIDCON0) == 0x7 &&
++	    readl_relaxed(ctx->regs + VIDOUTCON0) == 0x01000000 &&
++	    readl_relaxed(ctx->regs + VIDTCON0) == 0x0008000d)
+ 		return;
+ 
+-	if (!ctx->i80_if) {
+-		int vsync_len, vbpd, vfpd, hsync_len, hbpd, hfpd;
+-	      /* setup vertical timing values. */
+-		vsync_len = mode->crtc_vsync_end - mode->crtc_vsync_start;
+-		vbpd = mode->crtc_vtotal - mode->crtc_vsync_end;
+-		vfpd = mode->crtc_vsync_start - mode->crtc_vdisplay;
+-
+-		val = VIDTCON0_VBPD(vbpd - 1) | VIDTCON0_VFPD(vfpd - 1);
+-		writel(val, ctx->regs + VIDTCON0);
+-
+-		val = VIDTCON1_VSPW(vsync_len - 1);
+-		writel(val, ctx->regs + VIDTCON1);
+-
+-		/* setup horizontal timing values.  */
+-		hsync_len = mode->crtc_hsync_end - mode->crtc_hsync_start;
+-		hbpd = mode->crtc_htotal - mode->crtc_hsync_end;
+-		hfpd = mode->crtc_hsync_start - mode->crtc_hdisplay;
+-
+-		/* setup horizontal timing values.  */
+-		val = VIDTCON2_HBPD(hbpd - 1) | VIDTCON2_HFPD(hfpd - 1);
+-		writel(val, ctx->regs + VIDTCON2);
+-
+-		val = VIDTCON3_HSPW(hsync_len - 1);
+-		writel(val, ctx->regs + VIDTCON3);
+-	}
+-
+-	/* setup horizontal and vertical display size. */
+-	val = VIDTCON4_LINEVAL(mode->vdisplay - 1) |
+-	       VIDTCON4_HOZVAL(mode->hdisplay - 1);
+-	writel(val, ctx->regs + VIDTCON4);
+-
+-	writel(mode->vdisplay - 1, ctx->regs + LINECNT_OP_THRESHOLD);
++	writel_relaxed(0x3, ctx->regs + VIDCON0);
++	writel_relaxed(0x01000000, ctx->regs + VIDOUTCON0);
++	writel_relaxed(0x00000101, ctx->regs + VCLKCON0);
++	writel_relaxed(0x0008000d, ctx->regs + VIDTCON0);
++	writel_relaxed(0x00230036, ctx->regs + VIDTCON2);
++	writel_relaxed(0x21c, ctx->regs + VIDW_WHOLE_X(0));
++	writel_relaxed(0x3c0, ctx->regs + VIDW_WHOLE_Y(0));
++	writel_relaxed(0x004363bf, ctx->regs + VIDOSD_B(0));
++	writel_relaxed(0x1, ctx->regs + SHADOWCON);
++	writel_relaxed(0x1, ctx->regs + DECON_UPDATE);
++	pr_info("j2-decon: init r=%px 000=%08x 004=%08x 130=%08x 234=%08x 610=%08x\n",
++		ctx->regs,
++		readl_relaxed(ctx->regs + VIDCON0),
++		readl_relaxed(ctx->regs + VIDOUTCON0),
++		readl_relaxed(ctx->regs + VIDW_WHOLE_X(0)),
++		readl_relaxed(ctx->regs + VIDOSD_B(0)),
++		readl_relaxed(ctx->regs + VIDTCON0));
++}
+ 
+-	/*
+-	 * fields of register with prefix '_F' would be updated
+-	 * at vsync(same as dma start)
+-	 */
+-	val = VIDCON0_ENVID | VIDCON0_ENVID_F;
+-	writel(val, ctx->regs + VIDCON0);
+-
+-	clkdiv = decon_calc_clkdiv(ctx, mode);
+-	if (clkdiv > 1) {
+-		val = VCLKCON1_CLKVAL_NUM_VCLK(clkdiv - 1);
+-		writel(val, ctx->regs + VCLKCON1);
+-		writel(val, ctx->regs + VCLKCON2);
+-	}
++static void decon_commit(struct exynos_drm_crtc *crtc)
++{
++	struct decon_context *ctx = crtc->ctx;
+ 
+-	val = readl(ctx->regs + DECON_UPDATE);
+-	val |= DECON_UPDATE_STANDALONE_F;
+-	writel(val, ctx->regs + DECON_UPDATE);
++	j2_decon_hw_init_if_stopped(ctx);
+ }
+ 
+ static int decon_enable_vblank(struct exynos_drm_crtc *crtc)
+@@ -269,7 +242,7 @@ static int decon_enable_vblank(struct exynos_drm_crtc *crtc)
+ 	u32 val;
+ 
+ 	if (!test_and_set_bit(0, &ctx->irq_flags)) {
+-		val = readl(ctx->regs + VIDINTCON0);
++		val = readl_relaxed(ctx->regs + VIDINTCON0);
+ 
+ 		val |= VIDINTCON0_INT_ENABLE;
+ 
+@@ -279,7 +252,7 @@ static int decon_enable_vblank(struct exynos_drm_crtc *crtc)
+ 			val |= VIDINTCON0_FRAMESEL0_VSYNC;
+ 		}
+ 
+-		writel(val, ctx->regs + VIDINTCON0);
++		writel_relaxed(val, ctx->regs + VIDINTCON0);
+ 	}
+ 
+ 	return 0;
+@@ -287,18 +260,7 @@ static int decon_enable_vblank(struct exynos_drm_crtc *crtc)
+ 
+ static void decon_disable_vblank(struct exynos_drm_crtc *crtc)
+ {
+-	struct decon_context *ctx = crtc->ctx;
+-	u32 val;
+-
+-	if (test_and_clear_bit(0, &ctx->irq_flags)) {
+-		val = readl(ctx->regs + VIDINTCON0);
+-
+-		val &= ~VIDINTCON0_INT_ENABLE;
+-		if (!ctx->i80_if)
+-			val &= ~VIDINTCON0_INT_FRAME;
+-
+-		writel(val, ctx->regs + VIDINTCON0);
+-	}
++	/* Keep VSYNC IRQ alive on Exynos 3475 so phoc flips continuously */
+ }
+ 
+ static void decon_win_set_pixfmt(struct decon_context *ctx, unsigned int win,
+@@ -308,7 +270,7 @@ static void decon_win_set_pixfmt(struct decon_context *ctx, unsigned int win,
+ 	int padding;
+ 	unsigned int shift = ctx->data->wincon_burstlen_shift;
+ 
+-	val = readl(ctx->regs + WINCON(win));
++	val = readl_relaxed(ctx->regs + WINCON(win));
+ 	val &= ~WINCONx_BPPMODE_MASK;
+ 
+ 	switch (fb->format->format) {
+@@ -371,7 +333,7 @@ static void decon_win_set_pixfmt(struct decon_context *ctx, unsigned int win,
+ 		val |= WINCONx_BURSTLEN_8WORD(shift);
+ 	}
+ 
+-	writel(val, ctx->regs + WINCON(win));
++	writel_relaxed(val, ctx->regs + WINCON(win));
+ }
+ 
+ static void decon_win_set_colkey(struct decon_context *ctx, unsigned int win)
+@@ -383,8 +345,8 @@ static void decon_win_set_colkey(struct decon_context *ctx, unsigned int win)
+ 
+ 	keycon1 = WxKEYCON1_COLVAL(0xffffffff);
+ 
+-	writel(keycon0, ctx->regs + WKEYCON0_BASE(win));
+-	writel(keycon1, ctx->regs + WKEYCON1_BASE(win));
++	writel_relaxed(keycon0, ctx->regs + WKEYCON0_BASE(win));
++	writel_relaxed(keycon1, ctx->regs + WKEYCON1_BASE(win));
+ }
+ 
+ static void decon_atomic_begin(struct exynos_drm_crtc *crtc)
+@@ -392,6 +354,7 @@ static void decon_atomic_begin(struct exynos_drm_crtc *crtc)
+ 	struct decon_context *ctx = crtc->ctx;
+ 	int i;
+ 
++	/* Keep VSYNC IRQ enabled for continuous flips */
+ 	for (i = 0; i < WINDOWS_NR; i++)
+ 		decon_shadow_protect_win(ctx, i, true);
+ }
+@@ -403,6 +366,7 @@ static void decon_update_plane(struct exynos_drm_crtc *crtc,
+ 				to_exynos_plane_state(plane->base.state);
+ 	struct decon_context *ctx = crtc->ctx;
+ 	struct drm_framebuffer *fb = state->base.fb;
++	dma_addr_t fb_addr;
+ 	int padding;
+ 	unsigned long val, alpha;
+ 	unsigned int last_x;
+@@ -412,29 +376,31 @@ static void decon_update_plane(struct exynos_drm_crtc *crtc,
+ 	unsigned int pitch = fb->pitches[0];
+ 	unsigned int vidw_addr0_base = ctx->data->vidw_buf_start_base;
+ 
+-	/*
+-	 * SHADOWCON/PRTCON register is used for enabling timing.
+-	 *
+-	 * for example, once only width value of a register is set,
+-	 * if the dma is started then decon hardware could malfunction so
+-	 * with protect window setting, the register fields with prefix '_F'
+-	 * wouldn't be updated at vsync also but updated once unprotect window
+-	 * is set.
+-	 */
+-
+ 	/* buffer start address */
+-	val = (unsigned long)exynos_drm_fb_dma_addr(fb, 0);
+-	writel(val, ctx->regs + VIDW_BUF_START(vidw_addr0_base, win));
++	fb_addr = exynos_drm_fb_dma_addr(fb, 0);
++	val = (unsigned long)fb_addr;
++	writel_relaxed(val, ctx->regs + VIDW_BUF_START(vidw_addr0_base, win));
+ 
+ 	padding = (pitch / cpp) - fb->width;
+ 
+ 	/* buffer size */
+-	writel(fb->width + padding, ctx->regs + VIDW_WHOLE_X(win));
+-	writel(fb->height, ctx->regs + VIDW_WHOLE_Y(win));
++	if (win == 0) {
++		writel_relaxed(0x21c, ctx->regs + VIDW_WHOLE_X(win));
++		writel_relaxed(0x3c0, ctx->regs + VIDW_WHOLE_Y(win));
++		writel_relaxed(0, ctx->regs + VIDOSD_A(win));
++		writel_relaxed(0x004363bf, ctx->regs + VIDOSD_B(win));
++		writel_relaxed(0x0007e900, ctx->regs + VIDOSD_E(win));
++	} else {
++		writel_relaxed(fb->width + padding, ctx->regs + VIDW_WHOLE_X(win));
++		writel_relaxed(fb->height, ctx->regs + VIDW_WHOLE_Y(win));
++	}
++	pr_info("j2-decon: plane win=%u addr=%08lx 130=%08x 234=%08x\n",
++		win, val, readl_relaxed(ctx->regs + VIDW_WHOLE_X(0)),
++		readl_relaxed(ctx->regs + VIDOSD_B(0)));
+ 
+ 	/* offset from the start of the buffer to read */
+-	writel(state->src.x, ctx->regs + VIDW_OFFSET_X(win));
+-	writel(state->src.y, ctx->regs + VIDW_OFFSET_Y(win));
++	writel_relaxed(state->src.x, ctx->regs + VIDW_OFFSET_X(win));
++	writel_relaxed(state->src.y, ctx->regs + VIDW_OFFSET_Y(win));
+ 
+ 	DRM_DEV_DEBUG_KMS(ctx->dev, "start addr = 0x%lx\n",
+ 			(unsigned long)val);
+@@ -443,7 +409,7 @@ static void decon_update_plane(struct exynos_drm_crtc *crtc,
+ 
+ 	val = VIDOSDxA_TOPLEFT_X(state->crtc.x) |
+ 		VIDOSDxA_TOPLEFT_Y(state->crtc.y);
+-	writel(val, ctx->regs + VIDOSD_A(win));
++	writel_relaxed(val, ctx->regs + VIDOSD_A(win));
+ 
+ 	last_x = state->crtc.x + state->crtc.w;
+ 	if (last_x)
+@@ -454,7 +420,7 @@ static void decon_update_plane(struct exynos_drm_crtc *crtc,
+ 
+ 	val = VIDOSDxB_BOTRIGHT_X(last_x) | VIDOSDxB_BOTRIGHT_Y(last_y);
+ 
+-	writel(val, ctx->regs + VIDOSD_B(win));
++	writel_relaxed(val, ctx->regs + VIDOSD_B(win));
+ 
+ 	DRM_DEV_DEBUG_KMS(ctx->dev, "osd pos: tx = %d, ty = %d, bx = %d, by = %d\n",
+ 			state->crtc.x, state->crtc.y, last_x, last_y);
+@@ -464,13 +430,13 @@ static void decon_update_plane(struct exynos_drm_crtc *crtc,
+ 			VIDOSDxC_ALPHA0_G_F(0x0) |
+ 			VIDOSDxC_ALPHA0_B_F(0x0);
+ 
+-	writel(alpha, ctx->regs + VIDOSD_C(win));
++	writel_relaxed(alpha, ctx->regs + VIDOSD_C(win));
+ 
+ 	alpha = VIDOSDxD_ALPHA1_R_F(0xff) |
+ 			VIDOSDxD_ALPHA1_G_F(0xff) |
+ 			VIDOSDxD_ALPHA1_B_F(0xff);
+ 
+-	writel(alpha, ctx->regs + VIDOSD_D(win));
++	writel_relaxed(alpha, ctx->regs + VIDOSD_D(win));
+ 
+ 	decon_win_set_pixfmt(ctx, win, fb);
+ 
+@@ -479,17 +445,35 @@ static void decon_update_plane(struct exynos_drm_crtc *crtc,
+ 		decon_win_set_colkey(ctx, win);
+ 
+ 	/* wincon */
+-	val = readl(ctx->regs + WINCON(win));
+-	val |= WINCONx_TRIPLE_BUF_MODE;
++	val = readl_relaxed(ctx->regs + WINCON(win));
+ 	val |= WINCONx_ENWIN;
+-	writel(val, ctx->regs + WINCON(win));
++	writel_relaxed(val, ctx->regs + WINCON(win));
++
++	/* Flush CPU L1/L2 cache so DECON DMA sees cacheable dumb buffer pixels */
++	if (fb_addr)
++		dma_sync_single_for_device(ctx->dev, fb_addr,
++					   pitch * fb->height, DMA_TO_DEVICE);
++
++	if (win == 0)
++		j2_decon_hw_init_if_stopped(ctx);
++
++	/* Always restore full 540x960 OSD geometry for win0 on Exynos 3475 */
++	if (win == 0) {
++		writel_relaxed(0, ctx->regs + VIDOSD_A(0));
++		writel_relaxed(0x004363bf, ctx->regs + VIDOSD_B(0));
++		writel_relaxed(0x00ffffff, ctx->regs + VIDOSD_D(0));
++		writel_relaxed(0x0007e900, ctx->regs + VIDOSD_E(0));
++		writel_relaxed(0x21c, ctx->regs + VIDW_WHOLE_X(0));
++		writel_relaxed(0x3c0, ctx->regs + VIDW_WHOLE_Y(0));
++		writel_relaxed(0x8801, ctx->regs + VIDINTCON0);
++	}
+ 
+ 	/* Enable DMA channel and unprotect windows */
+-	decon_shadow_protect_win(ctx, win, false);
++	writel_relaxed(0x1, ctx->regs + SHADOWCON);
+ 
+-	val = readl(ctx->regs + DECON_UPDATE);
++	val = readl_relaxed(ctx->regs + DECON_UPDATE);
+ 	val |= DECON_UPDATE_STANDALONE_F;
+-	writel(val, ctx->regs + DECON_UPDATE);
++	writel_relaxed(val, ctx->regs + DECON_UPDATE);
+ }
+ 
+ static void decon_disable_plane(struct exynos_drm_crtc *crtc,
+@@ -503,13 +487,13 @@ static void decon_disable_plane(struct exynos_drm_crtc *crtc,
+ 	decon_shadow_protect_win(ctx, win, true);
+ 
+ 	/* wincon */
+-	val = readl(ctx->regs + WINCON(win));
++	val = readl_relaxed(ctx->regs + WINCON(win));
+ 	val &= ~WINCONx_ENWIN;
+-	writel(val, ctx->regs + WINCON(win));
++	writel_relaxed(val, ctx->regs + WINCON(win));
+ 
+-	val = readl(ctx->regs + DECON_UPDATE);
++	val = readl_relaxed(ctx->regs + DECON_UPDATE);
+ 	val |= DECON_UPDATE_STANDALONE_F;
+-	writel(val, ctx->regs + DECON_UPDATE);
++	writel_relaxed(val, ctx->regs + DECON_UPDATE);
+ }
+ 
+ static void decon_atomic_flush(struct exynos_drm_crtc *crtc)
+@@ -517,6 +501,7 @@ static void decon_atomic_flush(struct exynos_drm_crtc *crtc)
+ 	struct decon_context *ctx = crtc->ctx;
+ 	int i;
+ 
++	/* Keep VSYNC IRQ enabled for continuous flips */
+ 	for (i = 0; i < WINDOWS_NR; i++)
+ 		decon_shadow_protect_win(ctx, i, false);
+ 	exynos_crtc_handle_event(crtc);
+@@ -524,19 +509,12 @@ static void decon_atomic_flush(struct exynos_drm_crtc *crtc)
+ 
+ static void decon_init(struct decon_context *ctx)
+ {
+-	u32 val;
+-
+-	writel(VIDCON0_SWRESET, ctx->regs + VIDCON0);
+-
+-	val = VIDOUTCON0_DISP_IF_0_ON;
+-	if (!ctx->i80_if)
+-		val |= VIDOUTCON0_RGBIF;
+-	writel(val, ctx->regs + VIDOUTCON0);
+-
+-	writel(VCLKCON0_CLKVALUP | VCLKCON0_VCLKFREE, ctx->regs + VCLKCON0);
+-
+-	if (!ctx->i80_if)
+-		writel(VIDCON1_VCLK_HOLD, ctx->regs + VIDCON1(0));
++	/* Keep S-Boot initialized DECON running without SWRESET */
++	writel_relaxed(0x01000000, ctx->regs + VIDOUTCON0);
++	writel_relaxed(0x00000101, ctx->regs + VCLKCON0);
++	writel_relaxed(0, ctx->regs + VCLKCON1);
++	writel_relaxed(0, ctx->regs + VCLKCON2);
++	writel_relaxed(0x1, ctx->regs + SHADOWCON);
+ }
+ 
+ static void decon_atomic_enable(struct exynos_drm_crtc *crtc)
+@@ -551,6 +529,7 @@ static void decon_atomic_enable(struct exynos_drm_crtc *crtc)
+ 	}
+ 
+ 	decon_init(ctx);
++	j2_decon_hw_init_if_stopped(ctx);
+ 
+ 	/* if vblank was enabled status, enable it again. */
+ 	if (test_and_clear_bit(0, &ctx->irq_flags))
+@@ -569,6 +548,7 @@ static void decon_atomic_disable(struct exynos_drm_crtc *crtc)
+ 	 * suspend that connector. Otherwise we might try to scan from
+ 	 * a destroyed buffer later.
+ 	 */
++	/* Keep VSYNC IRQ enabled for continuous flips */
+ 	for (i = 0; i < WINDOWS_NR; i++)
+ 		decon_disable_plane(crtc, &ctx->planes[i]);
+ 
+@@ -592,11 +572,11 @@ static irqreturn_t decon_irq_handler(int irq, void *dev_id)
+ 	struct decon_context *ctx = (struct decon_context *)dev_id;
+ 	u32 val, clear_bit;
+ 
+-	val = readl(ctx->regs + VIDINTCON1);
++	val = readl_relaxed(ctx->regs + VIDINTCON1);
+ 
+ 	clear_bit = ctx->i80_if ? VIDINTCON1_INT_I80 : VIDINTCON1_INT_FRAME;
+ 	if (val & clear_bit)
+-		writel(clear_bit, ctx->regs + VIDINTCON1);
++		writel_relaxed(clear_bit, ctx->regs + VIDINTCON1);
+ 
+ 	/* check the crtc is detached already from encoder */
+ 	if (!ctx->drm_dev)
+@@ -633,6 +613,7 @@ static int decon_bind(struct device *dev, struct device *master, void *data)
+ 		return ret;
+ 	}
+ 
++	/* Keep VSYNC IRQ enabled for continuous flips */
+ 	for (i = 0; i < WINDOWS_NR; i++) {
+ 		ctx->configs[i].pixel_formats = decon_formats;
+ 		ctx->configs[i].num_pixel_formats = ARRAY_SIZE(decon_formats);
+@@ -783,59 +764,14 @@ static void decon_remove(struct platform_device *pdev)
+ 
+ static int exynos7_decon_suspend(struct device *dev)
+ {
+-	struct decon_context *ctx = dev_get_drvdata(dev);
+-
+-	clk_disable_unprepare(ctx->vclk);
+-	clk_disable_unprepare(ctx->eclk);
+-	clk_disable_unprepare(ctx->aclk);
+-	clk_disable_unprepare(ctx->pclk);
+-
++	/* Keep DISPAUD clocks enabled to avoid APB bus hang */
+ 	return 0;
+ }
+ 
+ static int exynos7_decon_resume(struct device *dev)
+ {
+-	struct decon_context *ctx = dev_get_drvdata(dev);
+-	int ret;
+-
+-	ret = clk_prepare_enable(ctx->pclk);
+-	if (ret < 0) {
+-		DRM_DEV_ERROR(dev, "Failed to prepare_enable the pclk [%d]\n",
+-			      ret);
+-		goto err_pclk_enable;
+-	}
+-
+-	ret = clk_prepare_enable(ctx->aclk);
+-	if (ret < 0) {
+-		DRM_DEV_ERROR(dev, "Failed to prepare_enable the aclk [%d]\n",
+-			      ret);
+-		goto err_aclk_enable;
+-	}
+-
+-	ret = clk_prepare_enable(ctx->eclk);
+-	if  (ret < 0) {
+-		DRM_DEV_ERROR(dev, "Failed to prepare_enable the eclk [%d]\n",
+-			      ret);
+-		goto err_eclk_enable;
+-	}
+-
+-	ret = clk_prepare_enable(ctx->vclk);
+-	if  (ret < 0) {
+-		DRM_DEV_ERROR(dev, "Failed to prepare_enable the vclk [%d]\n",
+-			      ret);
+-		goto err_vclk_enable;
+-	}
+-
++	/* Keep bootloader/userspace DISPAUD clock state untouched */
+ 	return 0;
+-
+-err_vclk_enable:
+-	clk_disable_unprepare(ctx->eclk);
+-err_eclk_enable:
+-	clk_disable_unprepare(ctx->aclk);
+-err_aclk_enable:
+-	clk_disable_unprepare(ctx->pclk);
+-err_pclk_enable:
+-	return ret;
+ }
+ 
+ static DEFINE_RUNTIME_DEV_PM_OPS(exynos7_decon_pm_ops, exynos7_decon_suspend,
+diff --git a/drivers/gpu/drm/exynos/exynos_drm_dma.c b/drivers/gpu/drm/exynos/exynos_drm_dma.c
+index 734741c80..9d2fba9d4 100644
+--- a/drivers/gpu/drm/exynos/exynos_drm_dma.c
++++ b/drivers/gpu/drm/exynos/exynos_drm_dma.c
+@@ -100,7 +100,7 @@ int exynos_drm_register_dma(struct drm_device *drm, struct device *dev,
+ 			 dev_name(dev));
+ 	}
+ 
+-	if (!IS_ENABLED(CONFIG_EXYNOS_IOMMU))
++	if (!IS_ENABLED(CONFIG_EXYNOS_IOMMU) || !device_iommu_mapped(dev))
+ 		return 0;
+ 
+ 	if (!priv->mapping) {
+diff --git a/drivers/gpu/drm/exynos/exynos_drm_drv.c b/drivers/gpu/drm/exynos/exynos_drm_drv.c
+index 9ee300868..1f4f6c06e 100644
+--- a/drivers/gpu/drm/exynos/exynos_drm_drv.c
++++ b/drivers/gpu/drm/exynos/exynos_drm_drv.c
+@@ -287,7 +287,7 @@ static int exynos_drm_bind(struct device *dev)
+ 	if (ret < 0)
+ 		goto err_cleanup_poll;
+ 
+-	drm_client_setup(drm, NULL);
++	/* drm_client_setup(drm, NULL); */
+ 
+ 	return 0;
+ 
+diff --git a/drivers/gpu/drm/exynos/exynos_drm_gem.c b/drivers/gpu/drm/exynos/exynos_drm_gem.c
+index acb8def74..030685a74 100644
+--- a/drivers/gpu/drm/exynos/exynos_drm_gem.c
++++ b/drivers/gpu/drm/exynos/exynos_drm_gem.c
+@@ -289,9 +289,10 @@ static int exynos_drm_gem_mmap_buffer(struct exynos_drm_gem *exynos_gem,
+ 	if (vm_size > exynos_gem->base.size)
+ 		return -EINVAL;
+ 
+-	ret = dma_mmap_attrs(drm_dev_dma_dev(drm_dev), vma, exynos_gem->cookie,
+-			     exynos_gem->dma_addr, exynos_gem->base.size,
+-			     exynos_gem->dma_attrs);
++	/* Use normal cacheable mapping on ARMv7 to avoid unaligned strh SIGBUS */
++	ret = remap_pfn_range(vma, vma->vm_start,
++			      __phys_to_pfn(exynos_gem->dma_addr),
++			      vm_size, vma_get_page_prot(vma));
+ 	if (ret < 0) {
+ 		DRM_ERROR("failed to mmap.\n");
+ 		return ret;
+@@ -342,9 +343,9 @@ int exynos_drm_gem_dumb_create(struct drm_file *file_priv,
+ 	 */
+ 
+ 	if (is_drm_iommu_supported(dev))
+-		flags = EXYNOS_BO_NONCONTIG | EXYNOS_BO_WC;
++		flags = EXYNOS_BO_NONCONTIG | EXYNOS_BO_CACHABLE;
+ 	else
+-		flags = EXYNOS_BO_CONTIG | EXYNOS_BO_WC;
++		flags = EXYNOS_BO_CONTIG | EXYNOS_BO_CACHABLE;
+ 
+ 	exynos_gem = exynos_drm_gem_create(dev, flags, args->size, false);
+ 	if (IS_ERR(exynos_gem)) {
+diff --git a/drivers/gpu/drm/panel/panel-samsung-s6e88a0-ams452ef01.c b/drivers/gpu/drm/panel/panel-samsung-s6e88a0-ams452ef01.c
+index 2178e03e4..caf3724a9 100644
+--- a/drivers/gpu/drm/panel/panel-samsung-s6e88a0-ams452ef01.c
++++ b/drivers/gpu/drm/panel/panel-samsung-s6e88a0-ams452ef01.c
+@@ -90,23 +90,7 @@ static void s6e88a0_ams452ef01_off(struct s6e88a0_ams452ef01 *ctx)
+ 
+ static int s6e88a0_ams452ef01_prepare(struct drm_panel *panel)
+ {
+-	struct s6e88a0_ams452ef01 *ctx = to_s6e88a0_ams452ef01(panel);
+-	int ret;
+-
+-	ret = regulator_bulk_enable(ARRAY_SIZE(ctx->supplies), ctx->supplies);
+-	if (ret < 0)
+-		return ret;
+-
+-	s6e88a0_ams452ef01_reset(ctx);
+-
+-	ret = s6e88a0_ams452ef01_on(ctx);
+-	if (ret < 0) {
+-		gpiod_set_value_cansleep(ctx->reset_gpio, 0);
+-		regulator_bulk_disable(ARRAY_SIZE(ctx->supplies),
+-				       ctx->supplies);
+-		return ret;
+-	}
+-
++	/* Keep S-Boot initialized AMOLED panel running */
+ 	return 0;
+ }
+ 
+@@ -123,17 +107,17 @@ static int s6e88a0_ams452ef01_unprepare(struct drm_panel *panel)
+ }
+ 
+ static const struct drm_display_mode s6e88a0_ams452ef01_mode = {
+-	.clock = (540 + 88 + 4 + 20) * (960 + 14 + 2 + 8) * 60 / 1000,
++	.clock = (540 + 55 + 4 + 36) * (960 + 14 + 1 + 9) * 60 / 1000,
+ 	.hdisplay = 540,
+-	.hsync_start = 540 + 88,
+-	.hsync_end = 540 + 88 + 4,
+-	.htotal = 540 + 88 + 4 + 20,
++	.hsync_start = 540 + 55,
++	.hsync_end = 540 + 55 + 4,
++	.htotal = 540 + 55 + 4 + 36,
+ 	.vdisplay = 960,
+ 	.vsync_start = 960 + 14,
+-	.vsync_end = 960 + 14 + 2,
+-	.vtotal = 960 + 14 + 2 + 8,
+-	.width_mm = 56,
+-	.height_mm = 100,
++	.vsync_end = 960 + 14 + 1,
++	.vtotal = 960 + 14 + 1 + 9,
++	.width_mm = 58,
++	.height_mm = 104,
+ };
+ 
+ static int s6e88a0_ams452ef01_get_modes(struct drm_panel *panel,
+@@ -182,7 +166,7 @@ static int s6e88a0_ams452ef01_probe(struct mipi_dsi_device *dsi)
+ 		return ret;
+ 	}
+ 
+-	ctx->reset_gpio = devm_gpiod_get(dev, "reset", GPIOD_OUT_LOW);
++	ctx->reset_gpio = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
+ 	if (IS_ERR(ctx->reset_gpio)) {
+ 		ret = PTR_ERR(ctx->reset_gpio);
+ 		dev_err(dev, "Failed to get reset-gpios: %d\n", ret);
 diff --git a/drivers/mmc/host/dw_mmc-exynos.c b/drivers/mmc/host/dw_mmc-exynos.c
 index 6616f0cf9..ca1b4c16a 100644
 --- a/drivers/mmc/host/dw_mmc-exynos.c
