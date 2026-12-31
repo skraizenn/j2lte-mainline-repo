@@ -1682,6 +1682,92 @@ index 7ce8f2f99..262c667b4 100644
  	{ .compatible = "samsung,exynos4210-uart",
  		.data = EXYNOS4210_SERIAL_DRV_DATA },
  	{ .compatible = "samsung,exynos5433-uart",
+diff --git a/drivers/usb/dwc2/platform.c b/drivers/usb/dwc2/platform.c
+index 3df9b198d..af746ff87 100644
+--- a/drivers/usb/dwc2/platform.c
++++ b/drivers/usb/dwc2/platform.c
+@@ -436,6 +436,70 @@ int dwc2_check_core_version(struct dwc2_hsotg *hsotg)
+  * in the device private data. This allows the driver to access the dwc2_hsotg
+  * structure on subsequent calls to driver methods for this device.
+  */
++static void dwc2_exynos3475_usb2phy_init(void)
++{
++	void __iomem *pmu, *phy, *fsys;
++	u32 val;
++
++	pmu = ioremap(0x10460000, 0x1000);
++	phy = ioremap(0x135c0000, 0x1000);
++	fsys = ioremap(0x13730000, 0x1000);
++	if (!pmu || !phy || !fsys)
++		goto out;
++
++	/* Disable USB2.0 PHY isolation in PMU */
++	val = readl_relaxed(pmu + 0x738);
++	writel_relaxed(val | BIT(0), pmu + 0x738);
++	usleep_range(1000, 1500);
++
++	/* Clear SIDDQ (power on USB2.0 PHY) */
++	val = readl_relaxed(phy + 0x54);
++	writel_relaxed(val & ~BIT(6), phy + 0x54);
++	usleep_range(1000, 1500);
++
++	/* Clear bypass, force sleep/suspend, DP/DM pull-down, OTG disable */
++	val = readl_relaxed(phy + 0x34);
++	writel_relaxed(val & ~0x1c, phy + 0x34);
++
++	val = readl_relaxed(phy + 0x08);
++	writel_relaxed((val & ~0x4f) | 0x10, phy + 0x08);
++
++	/* Clear COMMONONN */
++	val = readl_relaxed(phy + 0x10);
++	writel_relaxed(val & ~BIT(0), phy + 0x10);
++
++	/* Tune PHY parameters for Exynos 3475/7580 device mode */
++	val = readl_relaxed(phy + 0x1c);
++	val &= ~((0xf << 22) | (0x3 << 15) | (0x7 << 6));
++	val |= (0xe << 22) | (0x2 << 15) | (0x5 << 6);
++	writel_relaxed(val, phy + 0x1c);
++
++	/* Reset PHY and OTG link */
++	val = readl_relaxed(phy + 0x54);
++	writel_relaxed(val | 0x80000001, phy + 0x54);
++	val = readl_relaxed(phy + 0x8c);
++	writel_relaxed(val | 0x18, phy + 0x8c);
++	usleep_range(1000, 1500);
++	val = readl_relaxed(phy + 0x54);
++	writel_relaxed(val & ~0x80000001, phy + 0x54);
++	val = readl_relaxed(phy + 0x8c);
++	writel_relaxed(val & ~0x18, phy + 0x8c);
++	usleep_range(1000, 1500);
++
++	/* Select PHY clock in CMU_FSYS OTG20 USERMUX (bit 12) */
++	val = readl_relaxed(fsys + 0x220);
++	writel_relaxed(val | BIT(12), fsys + 0x220);
++	usleep_range(1000, 1500);
++
++out:
++	if (fsys)
++		iounmap(fsys);
++	if (phy)
++		iounmap(phy);
++	if (pmu)
++		iounmap(pmu);
++}
++
+ static int dwc2_driver_probe(struct platform_device *dev)
+ {
+ 	struct dwc2_hsotg *hsotg;
+@@ -466,6 +530,10 @@ static int dwc2_driver_probe(struct platform_device *dev)
+ 	dev_dbg(&dev->dev, "mapped PA %08lx to VA %p\n",
+ 		(unsigned long)res->start, hsotg->regs);
+ 
++	if (of_device_is_compatible(dev->dev.of_node, "samsung,s3c6400-hsotg") &&
++	    res->start == 0x13580000)
++		dwc2_exynos3475_usb2phy_init();
++
+ 	retval = dwc2_lowlevel_hw_init(hsotg);
+ 	if (retval)
+ 		return retval;
 diff --git a/include/linux/soc/samsung/exynos-regs-pmu.h b/include/linux/soc/samsung/exynos-regs-pmu.h
 index db8a7ca81..6ff862cac 100644
 --- a/include/linux/soc/samsung/exynos-regs-pmu.h

@@ -410,7 +410,7 @@ static const struct samsung_gate_clock fsys_gate_clks[] __initconst = {
 	GATE(0, "mout_phyclk_usbhost20_usb20_freeclk_user", "phyclk_usbhost20_phy_usb20_freeclk", CLK_CON_MUX_PHYCLK_USBHOST20_USB20_FREECLK_USER, 26, 0, 0),
 	GATE(0, "mout_phyclk_usbhost20_usb20_phyclock_user", "phyclk_usbhost20_phy_usb20_phyclock", CLK_CON_MUX_PHYCLK_USBHOST20_USB20_PHYCLOCK_USER, 26, 0, 0),
 	GATE(0, "mout_phyclk_usbhost20_usb20_clk48mohci_user", "phyclk_usbhost20_phy_usb20_clk48mohci", CLK_CON_MUX_PHYCLK_USBHOST20_USB20_CLK48MOHCI_USER, 26, 0, 0),
-	GATE(CLK_MOUT_PHYCLK_USBOTG_OTG20_PHYCLOCK_USER, "mout_phyclk_usbotg_otg20_phyclock_user", "phyclk_usbotg_phy_otg20_phyclock", CLK_CON_MUX_PHYCLK_USBOTG_OTG20_PHYCLOCK_USER, 26, 0, 0),
+	GATE(CLK_MOUT_PHYCLK_USBOTG_OTG20_PHYCLOCK_USER, "mout_phyclk_usbotg_otg20_phyclock_user", "phyclk_usbotg_phy_otg20_phyclock", CLK_CON_MUX_PHYCLK_USBOTG_OTG20_PHYCLOCK_USER, 12, 0, 0),
 };
 
 struct samsung_pll_rate_table table_usb[] = {

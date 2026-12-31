@@ -16,7 +16,10 @@ Mainline Linux `6.10-rc7` (`ivoszbg/linux`, `dee7e914e7da210366173f88353be8a23eb
 - **Phosh 0.59** (`simpledrm` + `squeekboard` + `gnome-control-center` with `gsd-rfkill` & `XDG_CURRENT_DESKTOP=Phosh:GNOME`)
 
 ## Known Issues / WIP
-- **USB gadget (`dwc2@13580000`)**: 16-bit UTMI (`USBTRDTIM=5`). Chirp + `SETUP` DMA (`GET_DESCRIPTOR`) + `EP0 IN` DMA into TX FIFO (`DTXFSTS=0x2fb`, +20 B) all work; host gets `error -71 (EPROTO)` in both HS and FS before TX leaves FIFO (`DIEPINT=0xc0`, `PKTCNT=1`).
+- **USB gadget (`dwc2@13580000`)**: **WORKING on Linux `7.4.0`!** (`0525:a4a2` High-Speed `RNDIS/Ethernet Gadget`, `cdc_ether`, enumerates automatically on cold boot).
+  - Exact Exynos 3475 fixes applied:
+    - `clk-exynos3475.c`: `CLK_MOUT_PHYCLK_USBOTG_OTG20_PHYCLOCK_USER` (`0x13730220`) gate bit `26 -> 12`.
+    - `drivers/usb/dwc2/platform.c`: `dwc2_exynos3475_usb2phy_init()` disables PMU USB2.0 PHY isolation (`0x10460738 |= BIT(0)`), clears `SIDDQ`/`FORCESLEEP`/`FORCESUSPEND`/`OTGDISABLE`/`DP/DMPULLDOWN`/`COMMONONN`, applies stock `PHYPARAM0` tuning (`TXVREFTUNE=0xe`, `TXPREEMPAMPTUNE=0x2`, `SQRXTUNE=0x5`), resets PHY & OTG link, and sets `0x13730220 |= BIT(12)`.
 - **Native display (`exynos-drm` `decon@14830000` + `dsi@14800000` + `s6e88a0-ams452ef01`)**:
   - **WORKING on Linux `7.4.0`!** (`/dev/dri/card0`, `DSI-1`, `540×960`, `58mm × 104mm`, continuous page-flips `0x59500000 <-> 0x59700000`, `GIC-0 228` `drm_decon` VSYNC IRQ firing continuously, Phosh 0.59 + Touch verified on real hardware).
   - Exact Exynos 3475 fixes applied:
