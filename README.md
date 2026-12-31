@@ -16,6 +16,7 @@ Mainline Linux `6.10-rc7` (`ivoszbg/linux`, `dee7e914e7da210366173f88353be8a23eb
 - **Phosh 0.59** (`simpledrm` + `squeekboard` + `gnome-control-center` with `gsd-rfkill` & `XDG_CURRENT_DESKTOP=Phosh:GNOME`)
 
 ## Known Issues / WIP
+- **Sensors (`i2c_5@13850000`: `lis2hh12` accel + `cm36672p`/`vcnl4000` proximity)**: **WORKING on Linux `7.4.0`!** (cold-boot automatic; `S2MPU04 LDO23` `1.8V VIO` + `LDO25` `3.3V VLED` enabled in `rtc-s2mpu04.c`, `SM5703 LDO3` `3.0V VDD_SENSOR` enabled in `sm5703_charger.c`, mainline `st_accel_i2c` + `vcnl4000` drivers).
 - **SM5703 flashlight/torch LED & vibrator (`sm5703-torch`, `sm5703-vibrator` on `2-0049`)**: **WORKING on Linux `7.4.0`!** (exposed via `/sys/class/leds/` inside `sm5703_charger.c`: `sm5703-torch` brightness `0..31` using `FLEDCNTL4`/`FLEDCNTL1` + `CNTL` flash boost mode, `sm5703-vibrator` `0..1` using `LDOOUT2CNTL` `3.3V`).
 - **SM5703 charger status (`sm5703-charger` `2-0049` on `hsi2c@13870000`)**: **WORKING on Linux `7.4.0`!** (`samsung,exynos7-hsi2c`, read-only `sm5703_charger.c`, exposes `online`/`status`/`health`/`input_current_limit`).
 - **Hardware RTC (`s2mpu04-rtc` `2-0006` on `hsi2c@104c0000`)**: **WORKING on Linux `7.4.0`!** (`samsung,exynos7-hsi2c`, standalone `rtc-s2mpu04.c`, registered as `/dev/rtc0`, ticks across reboots).

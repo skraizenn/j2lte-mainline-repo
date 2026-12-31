@@ -157,6 +157,33 @@ static const struct rtc_class_ops s2mpu04_rtc_ops = {
 	.set_time = s2mpu04_rtc_set_time,
 };
 
+#define S2MPU04_PMIC_ADDR	0x66
+#define S2MPU04_REG_L23CTRL	0x3e	/* 1.8V VIO for I2C5 sensors */
+#define S2MPU04_REG_L25CTRL	0x40	/* 3.3V VLED for CM36672P */
+#define S2MPU04_LDO_EN_MASK	0xc0
+
+static void s2mpu04_enable_sensor_ldos(struct i2c_client *rtc_client)
+{
+	struct i2c_client *pmic;
+	int val;
+
+	pmic = i2c_new_dummy_device(rtc_client->adapter, S2MPU04_PMIC_ADDR);
+	if (IS_ERR(pmic))
+		return;
+
+	val = i2c_smbus_read_byte_data(pmic, S2MPU04_REG_L23CTRL);
+	if (val >= 0 && (val & S2MPU04_LDO_EN_MASK) != S2MPU04_LDO_EN_MASK)
+		i2c_smbus_write_byte_data(pmic, S2MPU04_REG_L23CTRL,
+					  val | S2MPU04_LDO_EN_MASK);
+
+	val = i2c_smbus_read_byte_data(pmic, S2MPU04_REG_L25CTRL);
+	if (val >= 0 && (val & S2MPU04_LDO_EN_MASK) != S2MPU04_LDO_EN_MASK)
+		i2c_smbus_write_byte_data(pmic, S2MPU04_REG_L25CTRL,
+					  val | S2MPU04_LDO_EN_MASK);
+
+	i2c_unregister_device(pmic);
+}
+
 static int s2mpu04_rtc_probe(struct i2c_client *client)
 {
 	struct s2mpu04_rtc *info;
@@ -177,6 +204,8 @@ static int s2mpu04_rtc_probe(struct i2c_client *client)
 		dev_err(&client->dev, "failed to read RTC_CTRL: %d\n", ret);
 		return ret;
 	}
+
+	s2mpu04_enable_sensor_ldos(client);
 
 	info->rtc_dev = devm_rtc_allocate_device(&client->dev);
 	if (IS_ERR(info->rtc_dev))

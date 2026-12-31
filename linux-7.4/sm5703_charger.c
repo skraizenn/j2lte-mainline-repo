@@ -27,6 +27,7 @@
 #define SM5703_FLEDCNTL1	0x14
 #define SM5703_FLEDCNTL4	0x17
 #define SM5703_LDOOUT2CNTL	0x1B
+#define SM5703_LDOOUT3CNTL	0x1C
 #define SM5703_DEVICE_ID	0x1E
 #define SM5703_STATUS5		0x6B
 
@@ -41,6 +42,7 @@
 #define SM5703_LDO2_EN		BIT(3)
 #define SM5703_LDO2_VSEL_MASK	0x07
 #define SM5703_LDO2_3V3		0x07
+#define SM5703_LDO3_3V0		0x04
 
 #define SM5703_STATUS3_DONE	BIT(3)
 #define SM5703_STATUS3_TOPOFF	BIT(2)
@@ -240,6 +242,11 @@ static int sm5703_charger_probe(struct i2c_client *client)
 	chg->vib_cdev.brightness_set_blocking = sm5703_vib_set;
 	if (devm_led_classdev_register(&client->dev, &chg->vib_cdev))
 		dev_warn(&client->dev, "failed to register vibrator LED\n");
+
+	/* Enable VDD_3.0V_SENSOR (LDO3) for CM36672P proximity sensor */
+	sm5703_update_bits(chg->client, SM5703_LDOOUT3CNTL,
+			   SM5703_LDO2_EN | SM5703_LDO2_VSEL_MASK,
+			   SM5703_LDO2_EN | SM5703_LDO3_3V0);
 
 	st1 = sm5703_read(client, SM5703_STATUS1);
 	st3 = sm5703_read(client, SM5703_STATUS3);

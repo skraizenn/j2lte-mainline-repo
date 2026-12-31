@@ -300,6 +300,38 @@
 		};
 	};
 
+	i2c_5: i2c@13850000 {
+		compatible = "samsung,s3c2440-i2c";
+		reg = <0x13850000 0x1000>;
+		interrupts = <GIC_SPI 426 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&cmu_peri CLK_ACLK_PERI_PCLK_I2C5_PCLK>;
+		clock-names = "i2c";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&i2c5_bus>;
+		samsung,i2c-sda-delay = <100>;
+		samsung,i2c-max-bus-freq = <400000>;
+		status = "okay";
+
+		accelerometer@1d {
+			compatible = "st,lis2hh12";
+			reg = <0x1d>;
+			interrupt-parent = <&gpa1>;
+			interrupts = <0 IRQ_TYPE_EDGE_RISING 0>;
+			mount-matrix = "0", "-1", "0",
+				       "-1", "0", "0",
+				       "0", "0", "1";
+		};
+
+		proximity@60 {
+			compatible = "capella,cm36672p";
+			reg = <0x60>;
+			interrupt-parent = <&gpa1>;
+			interrupts = <7 IRQ_TYPE_EDGE_FALLING 0>;
+		};
+	};
+
 	i2c_6: i2c@13860000 {
 		compatible = "samsung,s3c2440-i2c";
 		reg = <0x13860000 0x1000>;
