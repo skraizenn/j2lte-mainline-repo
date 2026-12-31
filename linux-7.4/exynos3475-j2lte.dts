@@ -435,6 +435,25 @@
 		status = "okay";
 	};
 
+	hsi2c_0: i2c@13870000 {
+		compatible = "samsung,exynos7-hsi2c";
+		reg = <0x13870000 0x1000>;
+		interrupts = <GIC_SPI 428 IRQ_TYPE_LEVEL_HIGH>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&hs_i2c0_bus>;
+		clocks = <&cmu_peri CLK_ACLK_PERI_PCLK_HSI2C0_IPCLK>;
+		clock-names = "hsi2c";
+		clock-frequency = <400000>;
+		status = "okay";
+
+		charger@49 {
+			compatible = "siliconmitus,sm5703-charger";
+			reg = <0x49>;
+		};
+	};
+
 	hsi2c_2: i2c@104c0000 {
 		compatible = "samsung,exynos7-hsi2c";
 		reg = <0x104c0000 0x2000>;

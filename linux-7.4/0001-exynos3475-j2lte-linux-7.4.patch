@@ -1626,10 +1626,10 @@ index bb02fb49b..9565326ef 100644
  extern const struct samsung_pinctrl_of_match_data exynos4x12_of_data;
  extern const struct samsung_pinctrl_of_match_data exynos5250_of_data;
 diff --git a/drivers/power/supply/Kconfig b/drivers/power/supply/Kconfig
-index ee7dc5f26..74db05415 100644
+index ee7dc5f26..b2b4f6c7b 100644
 --- a/drivers/power/supply/Kconfig
 +++ b/drivers/power/supply/Kconfig
-@@ -1203,4 +1203,11 @@ config MACSMC_POWER
+@@ -1203,4 +1203,18 @@ config MACSMC_POWER
  
  	  Say Y or M here if you have an Apple Silicon based Mac.
  
@@ -1640,16 +1640,24 @@ index ee7dc5f26..74db05415 100644
 +	  Say Y here to enable support for the Silicon Mitus SM5703
 +	  fuel gauge used in Samsung Galaxy J2 (SM-J200F).
 +
++config CHARGER_SM5703
++	tristate "Silicon Mitus SM5703 charger status driver"
++	depends on I2C
++	help
++	  Say Y here to enable read-only charging status support for the
++	  Silicon Mitus SM5703 charger used in Samsung Galaxy J2 (SM-J200F).
++
  endif # POWER_SUPPLY
 diff --git a/drivers/power/supply/Makefile b/drivers/power/supply/Makefile
-index f3c0d1006..e546c1587 100644
+index f3c0d1006..40225d795 100644
 --- a/drivers/power/supply/Makefile
 +++ b/drivers/power/supply/Makefile
-@@ -135,3 +135,4 @@ obj-$(CONFIG_CHARGER_QCOM_SMB2)	+= qcom_smbx.o
+@@ -135,3 +135,5 @@ obj-$(CONFIG_CHARGER_QCOM_SMB2)	+= qcom_smbx.o
  obj-$(CONFIG_FUEL_GAUGE_MM8013)	+= mm8013.o
  obj-$(CONFIG_MACSMC_POWER)	+= macsmc-power.o
  obj-$(CONFIG_CHARGER_MAX77759)	+= max77759_charger.o
 +obj-$(CONFIG_FUEL_GAUGE_SM5703)	+= sm5703_fuelgauge.o
++obj-$(CONFIG_CHARGER_SM5703)	+= sm5703_charger.o
 diff --git a/drivers/rtc/Kconfig b/drivers/rtc/Kconfig
 index 73ec9230e..019838afa 100644
 --- a/drivers/rtc/Kconfig
