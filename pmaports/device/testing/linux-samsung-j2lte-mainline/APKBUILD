@@ -1,13 +1,12 @@
-# Reference: <https://postmarketos.org/vendorkernel>
-# Kernel config based on: exynos_defconfig (ivoszbg/linux v6.10rc7-exynos3475)
+# Kernel config based on the hardware-tested Exynos 3475 Linux 7.4 port.
 pkgname=linux-samsung-j2lte-mainline
-pkgver=6.10_rc7
+pkgver=7.4.0
 pkgrel=0
-pkgdesc="Samsung Galaxy J2 (2015) SM-J200F mainline kernel fork"
+pkgdesc="Samsung Galaxy J2 (2015) SM-J200F mainline kernel"
 arch="armv7"
 _carch="arm"
 _flavor="samsung-j2lte-mainline"
-url="https://github.com/ivoszbg/linux"
+url="https://github.com/torvalds/linux"
 license="GPL-2.0-only"
 options="!strip !check !tracedeps pmb:cross-native pmb:kconfigcheck-community"
 makedepends="
@@ -20,17 +19,23 @@ makedepends="
 	openssl-dev
 	perl
 	python3
+	xz
 "
 
-# Source
 _repository="linux"
-_commit="dee7e914e7da210366173f88353be8a23eb08754"
-_config="config-$_flavor.$arch"
+_commit="87b69755cfd30f028f8f8822a7f1ea88036f7d88"
+_config="config-${_flavor}.${arch}"
 source="
-	$pkgname-$_commit.tar.gz::https://github.com/ivoszbg/$_repository/archive/$_commit.tar.gz
+	$pkgname-$_commit.tar.gz::https://github.com/torvalds/$_repository/archive/$_commit.tar.gz
 	$_config
-	0001-exynos3475-j2lte-mainline.patch
+	0001-exynos3475-j2lte-linux-7.4.patch
 	exynos3475-j2lte.dts
+	exynos3475.dtsi
+	exynos3475-pinctrl.dtsi
+	dt-bindings-clock-exynos3475.h
+	clk-exynos3475.c
+	rtc-s2mpu04.c
+	sm5703_charger.c
 	sm5703_fuelgauge.c
 "
 builddir="$srcdir/$_repository-$_commit"
@@ -40,6 +45,18 @@ prepare() {
 	default_prepare
 	cp "$srcdir/exynos3475-j2lte.dts" \
 		"$builddir/arch/arm/boot/dts/samsung/exynos3475-j2lte.dts"
+	cp "$srcdir/exynos3475.dtsi" \
+		"$builddir/arch/arm/boot/dts/samsung/exynos3475.dtsi"
+	cp "$srcdir/exynos3475-pinctrl.dtsi" \
+		"$builddir/arch/arm/boot/dts/samsung/exynos3475-pinctrl.dtsi"
+	cp "$srcdir/dt-bindings-clock-exynos3475.h" \
+		"$builddir/include/dt-bindings/clock/exynos3475.h"
+	cp "$srcdir/clk-exynos3475.c" \
+		"$builddir/drivers/clk/samsung/clk-exynos3475.c"
+	cp "$srcdir/rtc-s2mpu04.c" \
+		"$builddir/drivers/rtc/rtc-s2mpu04.c"
+	cp "$srcdir/sm5703_charger.c" \
+		"$builddir/drivers/power/supply/sm5703_charger.c"
 	cp "$srcdir/sm5703_fuelgauge.c" \
 		"$builddir/drivers/power/supply/sm5703_fuelgauge.c"
 	REPLACE_GCCH=0 . downstreamkernel_prepare
@@ -48,7 +65,7 @@ prepare() {
 build() {
 	unset LDFLAGS
 	make O="$_outdir" ARCH="$_carch" CC="${CC:-gcc}" \
-		KBUILD_BUILD_VERSION="$((pkgrel + 1 ))-postmarketOS" \
+		KBUILD_BUILD_VERSION="$((pkgrel + 1))-postmarketOS" \
 		zImage samsung/exynos3475-j2lte.dtb
 }
 
@@ -56,15 +73,23 @@ package() {
 	mkdir -p "$pkgdir"/boot
 	install -Dm644 "$builddir/$_outdir/arch/$_carch/boot/zImage" \
 		"$pkgdir/boot/vmlinuz"
-	install -Dm644 "$builddir/$_outdir/arch/$_carch/boot/dts/samsung/exynos3475-j2lte.dtb" \
+	install -Dm644 \
+		"$builddir/$_outdir/arch/$_carch/boot/dts/samsung/exynos3475-j2lte.dtb" \
 		"$pkgdir/boot/dtbs/exynos3475-j2lte.dtb"
-	install -D "$builddir/$_outdir/include/config/kernel.release" \
+	install -Dm644 "$builddir/$_outdir/include/config/kernel.release" \
 		"$pkgdir/usr/share/kernel/$_flavor/kernel.release"
 }
+
 sha512sums="
-9e2d36372bbfdf24bdc69233aa59c14f761eab4380978b5227a424e2fd23e912390c8f5692abdba4b237a6646f27ffcf45106b83c59014bee85d5f67c4d9c4f4  linux-samsung-j2lte-mainline-dee7e914e7da210366173f88353be8a23eb08754.tar.gz
-eef4c9eb3e66e42ff34d20e0cd79fc2579625959ec45ec213d2a64135a2bdd6442eb87b574e69545280f1fd7cea7f65995b0051cd3671de96d65b23b9f2aaa1c  config-samsung-j2lte-mainline.armv7
-10bd59832a5ce0abe99e335fc5cb76dae40a8c29649f7f3e9bc5d31eac693a845eb408bee422b9b8b26f8a362cd6d20acdd08942287b823b1655b6d1b6ad1dfb  0001-exynos3475-j2lte-mainline.patch
-a8b34ea384fd816ace52b47ef3948c5f187553e78c358621fa4fefceec598e6ebb619910b547d87a667c4c26ce84a8bee60219479acd511d7099bcaeb343ca22  exynos3475-j2lte.dts
+35fc2ead3af0e1828670f84cd4b0995c00db16fa6de644501567eeceab370223485c7383a2ea133892579cd6df1396cd293683b3d745a2f91731ad47da3c926d  linux-samsung-j2lte-mainline-87b69755cfd30f028f8f8822a7f1ea88036f7d88.tar.gz
+82432a118b9a745a4cfc0a49e6b8dda67fbce5012c9d718ed7d92921e45a15201dc5ed2129b833893af4cc3226a673ea4a5ae9c7c41acf39e3e4ad2e0693300d  config-samsung-j2lte-mainline.armv7
+ec5a470396b3243a86eefe0f9ec341b7a30406a0a740c333dbd6ec6ca7159e7633a87cb501e3cf2136767a6f94c2694187dce61f9f2779423d3754516d9e6460  0001-exynos3475-j2lte-linux-7.4.patch
+42661abd5c90d37172d92277baa409cead2761e6138c60570931a9ea643ff7d0c73a9a115666256ab42e77b66484f56e75b35abc1866f6ad814f1d07f1722175  exynos3475-j2lte.dts
+ca391565930127c96dfb5c6531b590b1f34fad9fb64ba1618f06dabca33f5072f5493f318b2b61e0cb1cf3c9d241d3987e8118c76555a60c4cf0358c61acc4d4  exynos3475.dtsi
+e0c2ff42fc5f75b234a44f035ff8b9c04053a415e26e10a97ef01f0018b73b15c936f25732e2fd41602b4ace284c54ca794f027383811b09425b79d020ca8f74  exynos3475-pinctrl.dtsi
+5145660bf89a5b873da013c48b24f37156bbdd4da1b3e9ee6323eac0a4ee687c2970a95e250478142cf33da78d56e8b7a76845e015ef426e3da8ed542d4febb3  dt-bindings-clock-exynos3475.h
+75d8364f8d227ca0456f1fff023d7c6ba89e6c125d5bacf89d820e5da4143eac0039589e8f94dec4a86b38fc5aefd01fad3b2c40f8028df2df9393a8fa85cfbe  clk-exynos3475.c
+8714bda2376a21aafe539e3440aed3633cca0162484f8ffdc6cbae2d7561ce5b410122c5f378875d5f770f0522dfb15a2f12c69223622094f4d19f70d1f190bf  rtc-s2mpu04.c
+09cab2dfa5dda12aa73f7d42ff3011d5e7932fda5ee73ebc31a46bf8b4080267e84c3eb1bee7bae2c3e2eefebfafbcb86e489a7065444609efffff311c4f163e  sm5703_charger.c
 227bb129512fe799c948583be872d9b220800e37e893b93a7762b1136125f6826811b883abd53ee2485d9e934ea48a909e712f670771f390351d8519cb4bb2b6  sm5703_fuelgauge.c
 "

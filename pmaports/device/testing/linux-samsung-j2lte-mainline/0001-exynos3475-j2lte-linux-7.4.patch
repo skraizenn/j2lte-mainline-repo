@@ -1,0 +1,1844 @@
+diff --git a/arch/arm/boot/compressed/Makefile b/arch/arm/boot/compressed/Makefile
+index 777b035f1..e4685a455 100644
+--- a/arch/arm/boot/compressed/Makefile
++++ b/arch/arm/boot/compressed/Makefile
+@@ -17,6 +17,8 @@ endif
+ # string library code (-Os is enforced to keep it much smaller)
+ OBJS		+= string.o
+ CFLAGS_string.o	:= -Os
++CFLAGS_decompress.o	+= -mno-unaligned-access
++CFLAGS_misc.o		+= -mno-unaligned-access
+ 
+ ifeq ($(CONFIG_ARM_VIRT_EXT),y)
+ OBJS		+= hyp-stub.o
+diff --git a/arch/arm/boot/compressed/head.S b/arch/arm/boot/compressed/head.S
+index 9f406e9c0..cdad6305f 100644
+--- a/arch/arm/boot/compressed/head.S
++++ b/arch/arm/boot/compressed/head.S
+@@ -229,6 +229,14 @@ start:
+ 		mov	r7, r1			@ save architecture ID
+ 		mov	r8, r2			@ save atags pointer
+ 
++		/* Allow unaligned accesses + enable I-cache safely (no MMU/D-cache) */
++		mrc	p15, 0, r0, c1, c0, 0
++		bic	r0, r0, #2		@ clear SCTLR.A
++		orr	r0, r0, #(1 << 22)	@ set SCTLR.U
++		orr	r0, r0, #(1 << 12)	@ set SCTLR.I (I-cache)
++		mcr	p15, 0, r0, c1, c0, 0
++		isb
++
+ #ifndef CONFIG_CPU_V7M
+ 		/*
+ 		 * Booting from Angel - need to enter SVC mode and disable
+@@ -325,8 +333,8 @@ not_angel:
+ 		ldrcc	r0, .Lheadroom
+ 		addcc	r0, r0, pc
+ 		cmpcc	r4, r0
+-		orrcc	r4, r4, #1		@ remember we skipped cache_on
+-		blcs	cache_on
++		orr	r4, r4, #1		@ skip cache_on (hangs on Exynos 3475 S-Boot)
++		@ blcs	cache_on
+ 
+ restart:	adr	r0, LC1
+ 		ldr	sp, [r0]
+@@ -618,7 +626,7 @@ not_relocated:	mov	r0, #0
+ 		 */
+ 		tst	r4, #1
+ 		bic	r4, r4, #1
+-		blne	cache_on
++		@ blne	cache_on	@ skip cache_on (hangs on Exynos 3475 S-Boot)
+ 
+ /*
+  * The C runtime environment should now be setup sufficiently.
+@@ -637,8 +645,8 @@ not_relocated:	mov	r0, #0
+ 
+ 		mov	r0, r4			@ start of inflated image
+ 		add	r1, r1, r0		@ end of inflated image
+-		bl	cache_clean_flush
+-		bl	cache_off
++		@ bl	cache_clean_flush
++		@ bl	cache_off
+ 
+ #ifdef CONFIG_ARM_VIRT_EXT
+ 		mrs	r0, spsr		@ Get saved CPU boot mode
+@@ -1432,6 +1440,16 @@ __hyp_reentry_vectors:
+ #endif /* CONFIG_ARM_VIRT_EXT */
+ 
+ __enter_kernel:
++		/* Invalidate I-cache + BP and disable SCTLR.I before jumping to kernel */
++		mov	r0, #0
++		mcr	p15, 0, r0, c7, c5, 0	@ invalidate entire I-cache
++		mcr	p15, 0, r0, c7, c5, 6	@ invalidate branch predictor
++		mrc	p15, 0, r0, c1, c0, 0
++		bic	r0, r0, #(1 << 12)	@ disable SCTLR.I
++		mcr	p15, 0, r0, c1, c0, 0
++		dsb
++		isb
++
+ 		mov	r0, #0			@ must be 0
+ 		mov	r1, r7			@ restore architecture number
+ 		mov	r2, r8			@ restore atags pointer
+diff --git a/arch/arm/boot/dts/samsung/Makefile b/arch/arm/boot/dts/samsung/Makefile
+index e0143ee8c..464b69123 100644
+--- a/arch/arm/boot/dts/samsung/Makefile
++++ b/arch/arm/boot/dts/samsung/Makefile
+@@ -2,7 +2,8 @@
+ dtb-$(CONFIG_ARCH_EXYNOS3) += \
+ 	exynos3250-artik5-eval.dtb \
+ 	exynos3250-monk.dtb \
+-	exynos3250-rinato.dtb
++	exynos3250-rinato.dtb \
++	exynos3475-j2lte.dtb
+ dtb-$(CONFIG_ARCH_EXYNOS4) += \
+ 	exynos4210-i9100.dtb \
+ 	exynos4210-origen.dtb \
+diff --git a/arch/arm/kernel/head.S b/arch/arm/kernel/head.S
+index a22403a62..8673a669e 100644
+--- a/arch/arm/kernel/head.S
++++ b/arch/arm/kernel/head.S
+@@ -474,6 +474,8 @@ __enable_mmu:
+ #ifdef CONFIG_CPU_DCACHE_DISABLE
+ 	bic	r0, r0, #CR_C
+ #endif
++	/* Exynos 3475 S-Boot: TRE=0 REQUIRED (TRE=1 hangs at mcr SCTLR!), keep TTBR0 TTB_FLAGS_SMP */
++	bic	r0, r0, #(1 << 28)	@ Exynos 3475 S-Boot: clear SCTLR.TRE
+ #ifdef CONFIG_CPU_BPREDICT_DISABLE
+ 	bic	r0, r0, #CR_Z
+ #endif
+@@ -483,7 +485,7 @@ __enable_mmu:
+ #ifdef CONFIG_ARM_LPAE
+ 	mcrr	p15, 0, r4, r5, c2		@ load TTBR0
+ #else
+-	mov	r5, #DACR_INIT
++	mvn	r5, #0				@ Exynos 3475 S-Boot: DACR = all manager
+ 	mcr	p15, 0, r5, c3, c0, 0		@ load domain access register
+ 	mcr	p15, 0, r4, c2, c0, 0		@ load page table pointer
+ #endif
+diff --git a/arch/arm/mach-exynos/Kconfig b/arch/arm/mach-exynos/Kconfig
+index b3d5df522..c24780b73 100644
+--- a/arch/arm/mach-exynos/Kconfig
++++ b/arch/arm/mach-exynos/Kconfig
+@@ -73,6 +73,11 @@ config SOC_EXYNOS3250
+ 	default y
+ 	depends on ARCH_EXYNOS3
+ 
++config SOC_EXYNOS3475
++	bool "Samsung Exynos3475"
++	default y
++	depends on ARCH_EXYNOS3
++
+ config CPU_EXYNOS4210
+ 	bool "Samsung Exynos4210"
+ 	default y
+diff --git a/arch/arm/mach-exynos/common.h b/arch/arm/mach-exynos/common.h
+index f4c0d33a2..be0fe8b24 100644
+--- a/arch/arm/mach-exynos/common.h
++++ b/arch/arm/mach-exynos/common.h
+@@ -12,6 +12,7 @@
+ #include <linux/platform_data/cpuidle-exynos.h>
+ 
+ #define EXYNOS3250_SOC_ID	0xE3472000
++#define EXYNOS3475_SOC_ID	0xE3475000
+ #define EXYNOS3_SOC_MASK	0xFFFFF000
+ 
+ #define EXYNOS4210_CPU_ID	0x43210000
+@@ -34,6 +35,7 @@ static inline int is_samsung_##name(void)	\
+ }
+ 
+ IS_SAMSUNG_CPU(exynos3250, EXYNOS3250_SOC_ID, EXYNOS3_SOC_MASK)
++IS_SAMSUNG_CPU(exynos3475, EXYNOS3475_SOC_ID, EXYNOS3_SOC_MASK)
+ IS_SAMSUNG_CPU(exynos4210, EXYNOS4210_CPU_ID, EXYNOS4_CPU_MASK)
+ IS_SAMSUNG_CPU(exynos4212, EXYNOS4212_CPU_ID, EXYNOS4_CPU_MASK)
+ IS_SAMSUNG_CPU(exynos4412, EXYNOS4412_CPU_ID, EXYNOS4_CPU_MASK)
+@@ -48,6 +50,12 @@ IS_SAMSUNG_CPU(exynos5800, EXYNOS5800_SOC_ID, EXYNOS5_SOC_MASK)
+ # define soc_is_exynos3250()	0
+ #endif
+ 
++#if defined(CONFIG_SOC_EXYNOS3475)
++# define soc_is_exynos3475()	is_samsung_exynos3475()
++#else
++# define soc_is_exynos3475()	0
++#endif
++
+ #if defined(CONFIG_CPU_EXYNOS4210)
+ # define soc_is_exynos4210()	is_samsung_exynos4210()
+ #else
+diff --git a/arch/arm/mach-exynos/exynos.c b/arch/arm/mach-exynos/exynos.c
+index 18695076c..5da3148e8 100644
+--- a/arch/arm/mach-exynos/exynos.c
++++ b/arch/arm/mach-exynos/exynos.c
+@@ -135,6 +135,7 @@ void exynos_set_delayed_reset_assertion(bool enable)
+  * feat, the matches below should be moved to suspend.c.
+  */
+ static const struct of_device_id exynos_dt_pmu_match[] = {
++	{ .compatible = "samsung,exynos3475-pmu" },
+ 	{ .compatible = "samsung,exynos5260-pmu" },
+ 	{ .compatible = "samsung,exynos5410-pmu" },
+ 	{ /*sentinel*/ },
+@@ -189,6 +190,7 @@ static void __init exynos_dt_machine_init(void)
+ static char const *const exynos_dt_compat[] __initconst = {
+ 	"samsung,exynos3",
+ 	"samsung,exynos3250",
++	"samsung,exynos3475",
+ 	"samsung,exynos4",
+ 	"samsung,exynos4210",
+ 	"samsung,exynos4212",
+diff --git a/arch/arm/mach-exynos/firmware.c b/arch/arm/mach-exynos/firmware.c
+index e9b0ed07b..6d0af86d2 100644
+--- a/arch/arm/mach-exynos/firmware.c
++++ b/arch/arm/mach-exynos/firmware.c
+@@ -64,7 +64,8 @@ static int exynos_cpu_boot(int cpu)
+ 	 * On most Exynos5 devices the call is ignored by trustzone firmware.
+ 	 */
+ 	if (!soc_is_exynos4210() && !soc_is_exynos4212() &&
+-	    !soc_is_exynos4412() && !of_machine_is_compatible("google,manta"))
++	    !soc_is_exynos4412() && !soc_is_exynos3475() &&
++	    !of_machine_is_compatible("google,manta"))
+ 		return 0;
+ 
+ 	/*
+diff --git a/arch/arm/mach-exynos/platsmp.c b/arch/arm/mach-exynos/platsmp.c
+index fb4a394ec..cd7ce6fc4 100644
+--- a/arch/arm/mach-exynos/platsmp.c
++++ b/arch/arm/mach-exynos/platsmp.c
+@@ -118,6 +118,17 @@ void exynos_cpu_power_up(int cpu)
+ 	if (soc_is_exynos3250())
+ 		core_conf |= S5P_CORE_AUTOWAKEUP_EN;
+ 
++	if (soc_is_exynos3475()) {
++		core_conf = pmu_raw_readl(EXYNOS_ARM_CORE_CONFIGURATION(cpu));
++		core_conf |= 0xF | EXYNOS3475_INIT_WAKEUP_FROM_LOWPWR;
++		pmu_raw_writel(core_conf, EXYNOS_ARM_CORE_CONFIGURATION(cpu));
++
++		core_conf = pmu_raw_readl(EXYNOS_ARM_CORE_OPTION(cpu));
++		core_conf |= EXYNOS3475_AUTOWAKEUP_EN;
++		pmu_raw_writel(core_conf, EXYNOS_ARM_CORE_OPTION(cpu));
++		return;
++	}
++
+ 	pmu_raw_writel(core_conf,
+ 			EXYNOS_ARM_CORE_CONFIGURATION(cpu));
+ }
+@@ -200,6 +211,8 @@ static inline void __iomem *cpu_boot_reg(int cpu)
+ 		boot_reg += 4*cpu;
+ 	else if (soc_is_exynos5420() || soc_is_exynos5800())
+ 		boot_reg += 4;
++	else if (soc_is_exynos3475())
++		boot_reg += 0x10;	/* stock: sysram + 0x10 for cluster 0 */
+ 	return boot_reg;
+ }
+ 
+@@ -213,6 +226,33 @@ void exynos_core_restart(u32 core_id)
+ 	unsigned int timeout = 16;
+ 	u32 val;
+ 
++	if (soc_is_exynos3475()) {
++		int i;
++
++		for (i = 0; i < 3; i++) {
++			timeout = 1000;
++			while (timeout && !pmu_raw_readl(S5P_PMU_SPARE2)) {
++				timeout--;
++				udelay(10);
++			}
++			if (!timeout) {
++				pr_err("j2-smp: cpu%u spare2 timeout i=%d\n", core_id, i);
++				return;
++			}
++			udelay(10);
++
++			val = pmu_raw_readl(EXYNOS_ARM_CORE_STATUS(core_id));
++			val |= (0xF << 8);
++			pmu_raw_writel(val, EXYNOS_ARM_CORE_STATUS(core_id));
++
++			if (i < 2)
++				pmu_raw_writel(0, S5P_PMU_SPARE2);
++			pmu_raw_writel(BIT(1),
++				EXYNOS_ARM_CORE_CONFIGURATION(core_id) + 0x0c);
++		}
++		return;
++	}
++
+ 	if (!soc_is_exynos3250())
+ 		return;
+ 
+diff --git a/drivers/clk/samsung/Kconfig b/drivers/clk/samsung/Kconfig
+index 198d8b621..a29496681 100644
+--- a/drivers/clk/samsung/Kconfig
++++ b/drivers/clk/samsung/Kconfig
+@@ -6,6 +6,7 @@ config COMMON_CLK_SAMSUNG
+ 	select S3C64XX_COMMON_CLK if ARM && ARCH_S3C64XX
+ 	select S5PV210_COMMON_CLK if ARM && ARCH_S5PV210
+ 	select EXYNOS_3250_COMMON_CLK if ARM && SOC_EXYNOS3250
++	select EXYNOS_3475_COMMON_CLK if ARM && ARCH_EXYNOS3
+ 	select EXYNOS_4_COMMON_CLK if ARM && ARCH_EXYNOS4
+ 	select EXYNOS_5250_COMMON_CLK if ARM && SOC_EXYNOS5250
+ 	select EXYNOS_5260_COMMON_CLK if ARM && SOC_EXYNOS5260
+@@ -35,6 +36,13 @@ config EXYNOS_3250_COMMON_CLK
+ 	  Support for the clock controller present on the Samsung
+ 	  Exynos3250 SoCs. Choose Y here only if you build for this SoC.
+ 
++config EXYNOS_3475_COMMON_CLK
++	bool "Samsung Exynos3475 clock controller support" if COMPILE_TEST
++	depends on COMMON_CLK_SAMSUNG
++	help
++	  Support for the clock controller present on the Samsung
++	  Exynos3475 SoCs. Choose Y here only if you build for this SoC.
++
+ config EXYNOS_4_COMMON_CLK
+ 	bool "Samsung Exynos4 clock controller support" if COMPILE_TEST
+ 	depends on COMMON_CLK_SAMSUNG
+diff --git a/drivers/clk/samsung/Makefile b/drivers/clk/samsung/Makefile
+index b3e994bd5..31c4f747e 100644
+--- a/drivers/clk/samsung/Makefile
++++ b/drivers/clk/samsung/Makefile
+@@ -5,6 +5,7 @@
+ 
+ obj-$(CONFIG_COMMON_CLK)	+= clk.o clk-pll.o clk-cpu.o
+ obj-$(CONFIG_EXYNOS_3250_COMMON_CLK)	+= clk-exynos3250.o
++obj-$(CONFIG_EXYNOS_3475_COMMON_CLK)	+= clk-exynos3475.o
+ obj-$(CONFIG_EXYNOS_4_COMMON_CLK)	+= clk-exynos4.o
+ obj-$(CONFIG_EXYNOS_4_COMMON_CLK)	+= clk-exynos4412-isp.o
+ obj-$(CONFIG_EXYNOS_5250_COMMON_CLK)	+= clk-exynos5250.o
+diff --git a/drivers/clk/samsung/clk-pll.c b/drivers/clk/samsung/clk-pll.c
+index 3d837bd74..117cf81ab 100644
+--- a/drivers/clk/samsung/clk-pll.c
++++ b/drivers/clk/samsung/clk-pll.c
+@@ -1098,6 +1098,95 @@ static const struct clk_ops samsung_pll2550xx_clk_ops = {
+ 	.set_rate = samsung_pll2550xx_set_rate,
+ };
+ 
++/*
++ * PLL255xx Clock Type (Exynos 3475)
++ */
++#define PLL255XX_LOCK_FACTOR		(200)
++#define PLL255XX_MDIV_MASK		(0x3FF)
++#define PLL255XX_PDIV_MASK		(0x3F)
++#define PLL255XX_SDIV_MASK		(0x7)
++#define PLL255XX_MDIV_SHIFT		(12)
++#define PLL255XX_PDIV_SHIFT		(4)
++#define PLL255XX_SDIV_SHIFT		(0)
++#define PLL255XX_LOCK_STAT_SHIFT	(29)
++#define PLL255XX_ENABLE_SHIFT		(31)
++
++static unsigned long samsung_pll255xx_recalc_rate(struct clk_hw *hw,
++				unsigned long parent_rate)
++{
++	struct samsung_clk_pll *pll = to_clk_pll(hw);
++	u32 mdiv, pdiv, sdiv, pll_con;
++	u64 fvco = parent_rate;
++
++	pll_con = readl_relaxed(pll->con_reg);
++	mdiv = (pll_con >> PLL255XX_MDIV_SHIFT) & PLL255XX_MDIV_MASK;
++	pdiv = (pll_con >> PLL255XX_PDIV_SHIFT) & PLL255XX_PDIV_MASK;
++	sdiv = (pll_con >> PLL255XX_SDIV_SHIFT) & PLL255XX_SDIV_MASK;
++
++	fvco *= mdiv;
++	do_div(fvco, (pdiv << sdiv));
++
++	return (unsigned long)fvco;
++}
++
++static inline bool samsung_pll255xx_mp_change(
++		const struct samsung_pll_rate_table *rate, u32 pll_con)
++{
++	u32 old_mdiv, old_pdiv;
++
++	old_mdiv = (pll_con >> PLL255XX_MDIV_SHIFT) & PLL255XX_MDIV_MASK;
++	old_pdiv = (pll_con >> PLL255XX_PDIV_SHIFT) & PLL255XX_PDIV_MASK;
++
++	return (rate->mdiv != old_mdiv || rate->pdiv != old_pdiv);
++}
++
++static int samsung_pll255xx_set_rate(struct clk_hw *hw, unsigned long drate,
++					unsigned long prate)
++{
++	struct samsung_clk_pll *pll = to_clk_pll(hw);
++	const struct samsung_pll_rate_table *rate;
++	u32 tmp;
++
++	rate = samsung_get_pll_settings(pll, drate);
++	if (!rate) {
++		pr_err("%s: Invalid rate : %lu for pll clk %s\n", __func__,
++			drate, clk_hw_get_name(hw));
++		return -EINVAL;
++	}
++
++	tmp = readl_relaxed(pll->con_reg);
++	if (!samsung_pll255xx_mp_change(rate, tmp)) {
++		tmp &= ~(PLL255XX_SDIV_MASK << PLL255XX_SDIV_SHIFT);
++		tmp |= rate->sdiv << PLL255XX_SDIV_SHIFT;
++		writel_relaxed(tmp, pll->con_reg);
++		return 0;
++	}
++
++	writel_relaxed(rate->pdiv * PLL255XX_LOCK_FACTOR, pll->lock_reg);
++	tmp &= ~((PLL255XX_MDIV_MASK << PLL255XX_MDIV_SHIFT) |
++		 (PLL255XX_PDIV_MASK << PLL255XX_PDIV_SHIFT) |
++		 (PLL255XX_SDIV_MASK << PLL255XX_SDIV_SHIFT));
++	tmp |= (rate->mdiv << PLL255XX_MDIV_SHIFT) |
++	       (rate->pdiv << PLL255XX_PDIV_SHIFT) |
++	       (rate->sdiv << PLL255XX_SDIV_SHIFT);
++	writel_relaxed(tmp, pll->con_reg);
++
++	if (tmp & BIT(pll->enable_offs))
++		return samsung_pll_lock_wait(pll, BIT(pll->lock_offs));
++
++	return 0;
++}
++
++static const struct clk_ops samsung_pll255xx_clk_ops = {
++	.recalc_rate = samsung_pll255xx_recalc_rate,
++	.determine_rate = samsung_pll_determine_rate,
++	.set_rate = samsung_pll255xx_set_rate,
++};
++
++static const struct clk_ops samsung_pll255xx_clk_min_ops = {
++	.recalc_rate = samsung_pll255xx_recalc_rate,
++};
++
+ static const struct clk_ops samsung_pll2550xx_clk_min_ops = {
+ 	.recalc_rate = samsung_pll2550xx_recalc_rate,
+ };
+@@ -1714,6 +1803,15 @@ static void __init _samsung_clk_register_pll(struct samsung_clk_provider *ctx,
+ 		else
+ 			init.ops = &samsung_pll2550xx_clk_ops;
+ 		break;
++	case pll_2551x:
++	case pll_2555x:
++		pll->enable_offs = PLL255XX_ENABLE_SHIFT;
++		pll->lock_offs = PLL255XX_LOCK_STAT_SHIFT;
++		if (!pll->rate_count)
++			init.ops = &samsung_pll255xx_clk_min_ops;
++		else
++			init.ops = &samsung_pll255xx_clk_ops;
++		break;
+ 	case pll_2650x:
+ 		if (!pll->rate_count)
+ 			init.ops = &samsung_pll2650x_clk_min_ops;
+diff --git a/drivers/clk/samsung/clk-pll.h b/drivers/clk/samsung/clk-pll.h
+index 2457cf47c..b3a52eb1a 100644
+--- a/drivers/clk/samsung/clk-pll.h
++++ b/drivers/clk/samsung/clk-pll.h
+@@ -27,6 +27,8 @@ enum samsung_pll_type {
+ 	pll_6553,
+ 	pll_2550x,
+ 	pll_2550xx,
++	pll_2551x,
++	pll_2555x,
+ 	pll_2650x,
+ 	pll_2650xx,
+ 	pll_1417x,
+diff --git a/drivers/gpu/drm/bridge/samsung-dsim.c b/drivers/gpu/drm/bridge/samsung-dsim.c
+index 480e568dd..f0ade1c6c 100644
+--- a/drivers/gpu/drm/bridge/samsung-dsim.c
++++ b/drivers/gpu/drm/bridge/samsung-dsim.c
+@@ -1616,6 +1616,10 @@ static void samsung_dsim_disable_irq(struct samsung_dsim *dsi)
+ 
+ static int samsung_dsim_init(struct samsung_dsim *dsi)
+ {
++	/* Keep S-Boot initialized DSIM/PHY intact on Exynos 3475 */
++	dsi->state |= DSIM_STATE_INITIALIZED;
++	return 0;
++
+ 	const struct samsung_dsim_driver_data *driver_data = dsi->driver_data;
+ 
+ 	if (dsi->state & DSIM_STATE_INITIALIZED)
+@@ -1669,11 +1673,8 @@ static void samsung_dsim_atomic_pre_enable(struct drm_bridge *bridge,
+ static void samsung_dsim_atomic_enable(struct drm_bridge *bridge,
+ 				       struct drm_atomic_commit *state)
+ {
++	/* Keep S-Boot DSIM video output running untouched */
+ 	struct samsung_dsim *dsi = bridge_to_dsi(bridge);
+-
+-	samsung_dsim_set_display_mode(dsi);
+-	samsung_dsim_set_display_enable(dsi, true);
+-
+ 	dsi->state |= DSIM_STATE_VIDOUT_AVAILABLE;
+ }
+ 
+@@ -2227,7 +2228,7 @@ static int samsung_dsim_suspend(struct device *dev)
+ 	if (dsi->state & DSIM_STATE_INITIALIZED) {
+ 		dsi->state &= ~DSIM_STATE_INITIALIZED;
+ 
+-		samsung_dsim_disable_clock(dsi);
++		/* samsung_dsim_disable_clock(dsi); */
+ 
+ 		samsung_dsim_disable_irq(dsi);
+ 	}
+@@ -2236,7 +2237,8 @@ static int samsung_dsim_suspend(struct device *dev)
+ 
+ 	phy_power_off(dsi->phy);
+ 
+-	clk_bulk_disable_unprepare(driver_data->num_clks, driver_data->clk_data);
++	/* Keep DISPAUD bus clock enabled to avoid APB bus hang */
++	/* clk_bulk_disable_unprepare(driver_data->num_clks, driver_data->clk_data); */
+ 
+ 	ret = regulator_bulk_disable(ARRAY_SIZE(dsi->supplies), dsi->supplies);
+ 	if (ret < 0)
+@@ -2247,33 +2249,8 @@ static int samsung_dsim_suspend(struct device *dev)
+ 
+ static int samsung_dsim_resume(struct device *dev)
+ {
+-	struct samsung_dsim *dsi = dev_get_drvdata(dev);
+-	const struct samsung_dsim_driver_data *driver_data = dsi->driver_data;
+-	int ret;
+-
+-	ret = regulator_bulk_enable(ARRAY_SIZE(dsi->supplies), dsi->supplies);
+-	if (ret < 0) {
+-		dev_err(dsi->dev, "cannot enable regulators %d\n", ret);
+-		return ret;
+-	}
+-
+-	ret = clk_bulk_prepare_enable(driver_data->num_clks, driver_data->clk_data);
+-	if (ret < 0)
+-		goto err_clk;
+-
+-	ret = phy_power_on(dsi->phy);
+-	if (ret < 0) {
+-		dev_err(dsi->dev, "cannot enable phy %d\n", ret);
+-		goto err_clk;
+-	}
+-
++	/* Keep bootloader/userspace DISPAUD clock state untouched */
+ 	return 0;
+-
+-err_clk:
+-	clk_bulk_disable_unprepare(driver_data->num_clks, driver_data->clk_data);
+-	regulator_bulk_disable(ARRAY_SIZE(dsi->supplies), dsi->supplies);
+-
+-	return ret;
+ }
+ 
+ const struct dev_pm_ops samsung_dsim_pm_ops = {
+diff --git a/drivers/gpu/drm/exynos/exynos7_drm_decon.c b/drivers/gpu/drm/exynos/exynos7_drm_decon.c
+index 3ab5d3586..3568f249e 100644
+--- a/drivers/gpu/drm/exynos/exynos7_drm_decon.c
++++ b/drivers/gpu/drm/exynos/exynos7_drm_decon.c
+@@ -8,6 +8,8 @@
+  */
+ 
+ #include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/dma-mapping.h>
+ #include <linux/component.h>
+ #include <linux/kernel.h>
+ #include <linux/of.h>
+@@ -122,55 +124,12 @@ static void decon_shadow_protect_win(struct decon_context *ctx,
+ 
+ 	bits = SHADOWCON_WINx_PROTECT(shift, win);
+ 
+-	val = readl(ctx->regs + SHADOWCON);
++	val = readl_relaxed(ctx->regs + SHADOWCON);
+ 	if (protect)
+ 		val |= bits;
+ 	else
+ 		val &= ~bits;
+-	writel(val, ctx->regs + SHADOWCON);
+-}
+-
+-static void decon_wait_for_vblank(struct decon_context *ctx)
+-{
+-	atomic_set(&ctx->wait_vsync_event, 1);
+-
+-	/*
+-	 * wait for DECON to signal VSYNC interrupt or return after
+-	 * timeout which is set to 50ms (refresh rate of 20).
+-	 */
+-	if (!wait_event_timeout(ctx->wait_vsync_queue,
+-				!atomic_read(&ctx->wait_vsync_event),
+-				HZ/20))
+-		DRM_DEV_DEBUG_KMS(ctx->dev, "vblank wait timed out.\n");
+-}
+-
+-static void decon_clear_channels(struct decon_context *ctx)
+-{
+-	unsigned int win, ch_enabled = 0;
+-	u32 val;
+-
+-	/* Check if any channel is enabled. */
+-	for (win = 0; win < WINDOWS_NR; win++) {
+-		val = readl(ctx->regs + WINCON(win));
+-
+-		if (val & WINCONx_ENWIN) {
+-			decon_shadow_protect_win(ctx, win, true);
+-
+-			val &= ~WINCONx_ENWIN;
+-			writel(val, ctx->regs + WINCON(win));
+-			ch_enabled = 1;
+-
+-			decon_shadow_protect_win(ctx, win, false);
+-		}
+-	}
+-
+-	val = readl(ctx->regs + DECON_UPDATE);
+-	val |= DECON_UPDATE_STANDALONE_F;
+-	writel(val, ctx->regs + DECON_UPDATE);
+-
+-	/* Wait for vsync, as disable channel takes effect at next vsync */
+-	if (ch_enabled)
+-		decon_wait_for_vblank(ctx);
++	writel_relaxed(val, ctx->regs + SHADOWCON);
+ }
+ 
+ static int decon_ctx_initialize(struct decon_context *ctx,
+@@ -178,8 +137,6 @@ static int decon_ctx_initialize(struct decon_context *ctx,
+ {
+ 	ctx->drm_dev = drm_dev;
+ 
+-	decon_clear_channels(ctx);
+-
+ 	return exynos_drm_register_dma(drm_dev, ctx->dev, &ctx->dma_priv);
+ }
+ 
+@@ -189,78 +146,30 @@ static void decon_ctx_remove(struct decon_context *ctx)
+ 	exynos_drm_unregister_dma(ctx->drm_dev, ctx->dev, &ctx->dma_priv);
+ }
+ 
+-static u32 decon_calc_clkdiv(struct decon_context *ctx,
+-		const struct drm_display_mode *mode)
++static void j2_decon_hw_init_if_stopped(struct decon_context *ctx)
+ {
+-	unsigned long ideal_clk = mode->clock * 1000;
+-	u32 clkdiv;
+-
+-	/* Find the clock divider value that gets us closest to ideal_clk */
+-	clkdiv = DIV_ROUND_UP(clk_get_rate(ctx->vclk), ideal_clk);
++	if (readl_relaxed(ctx->regs + VIDCON0) == 0x7 &&
++	    readl_relaxed(ctx->regs + VIDOUTCON0) == 0x01000000 &&
++	    readl_relaxed(ctx->regs + VIDTCON0) == 0x0008000d)
++		return;
+ 
+-	return (clkdiv < 0x100) ? clkdiv : 0xff;
++	writel_relaxed(0x3, ctx->regs + VIDCON0);
++	writel_relaxed(0x01000000, ctx->regs + VIDOUTCON0);
++	writel_relaxed(0x00000101, ctx->regs + VCLKCON0);
++	writel_relaxed(0x0008000d, ctx->regs + VIDTCON0);
++	writel_relaxed(0x00230036, ctx->regs + VIDTCON2);
++	writel_relaxed(0x21c, ctx->regs + VIDW_WHOLE_X(0));
++	writel_relaxed(0x3c0, ctx->regs + VIDW_WHOLE_Y(0));
++	writel_relaxed(0x004363bf, ctx->regs + VIDOSD_B(0));
++	writel_relaxed(0x1, ctx->regs + SHADOWCON);
++	writel_relaxed(0x1, ctx->regs + DECON_UPDATE);
+ }
+ 
+ static void decon_commit(struct exynos_drm_crtc *crtc)
+ {
+ 	struct decon_context *ctx = crtc->ctx;
+-	struct drm_display_mode *mode = &crtc->base.state->adjusted_mode;
+-	u32 val, clkdiv;
+-
+-	/* nothing to do if we haven't set the mode yet */
+-	if (mode->htotal == 0 || mode->vtotal == 0)
+-		return;
+-
+-	if (!ctx->i80_if) {
+-		int vsync_len, vbpd, vfpd, hsync_len, hbpd, hfpd;
+-	      /* setup vertical timing values. */
+-		vsync_len = mode->crtc_vsync_end - mode->crtc_vsync_start;
+-		vbpd = mode->crtc_vtotal - mode->crtc_vsync_end;
+-		vfpd = mode->crtc_vsync_start - mode->crtc_vdisplay;
+-
+-		val = VIDTCON0_VBPD(vbpd - 1) | VIDTCON0_VFPD(vfpd - 1);
+-		writel(val, ctx->regs + VIDTCON0);
+-
+-		val = VIDTCON1_VSPW(vsync_len - 1);
+-		writel(val, ctx->regs + VIDTCON1);
+ 
+-		/* setup horizontal timing values.  */
+-		hsync_len = mode->crtc_hsync_end - mode->crtc_hsync_start;
+-		hbpd = mode->crtc_htotal - mode->crtc_hsync_end;
+-		hfpd = mode->crtc_hsync_start - mode->crtc_hdisplay;
+-
+-		/* setup horizontal timing values.  */
+-		val = VIDTCON2_HBPD(hbpd - 1) | VIDTCON2_HFPD(hfpd - 1);
+-		writel(val, ctx->regs + VIDTCON2);
+-
+-		val = VIDTCON3_HSPW(hsync_len - 1);
+-		writel(val, ctx->regs + VIDTCON3);
+-	}
+-
+-	/* setup horizontal and vertical display size. */
+-	val = VIDTCON4_LINEVAL(mode->vdisplay - 1) |
+-	       VIDTCON4_HOZVAL(mode->hdisplay - 1);
+-	writel(val, ctx->regs + VIDTCON4);
+-
+-	writel(mode->vdisplay - 1, ctx->regs + LINECNT_OP_THRESHOLD);
+-
+-	/*
+-	 * fields of register with prefix '_F' would be updated
+-	 * at vsync(same as dma start)
+-	 */
+-	val = VIDCON0_ENVID | VIDCON0_ENVID_F;
+-	writel(val, ctx->regs + VIDCON0);
+-
+-	clkdiv = decon_calc_clkdiv(ctx, mode);
+-	if (clkdiv > 1) {
+-		val = VCLKCON1_CLKVAL_NUM_VCLK(clkdiv - 1);
+-		writel(val, ctx->regs + VCLKCON1);
+-		writel(val, ctx->regs + VCLKCON2);
+-	}
+-
+-	val = readl(ctx->regs + DECON_UPDATE);
+-	val |= DECON_UPDATE_STANDALONE_F;
+-	writel(val, ctx->regs + DECON_UPDATE);
++	j2_decon_hw_init_if_stopped(ctx);
+ }
+ 
+ static int decon_enable_vblank(struct exynos_drm_crtc *crtc)
+@@ -269,7 +178,7 @@ static int decon_enable_vblank(struct exynos_drm_crtc *crtc)
+ 	u32 val;
+ 
+ 	if (!test_and_set_bit(0, &ctx->irq_flags)) {
+-		val = readl(ctx->regs + VIDINTCON0);
++		val = readl_relaxed(ctx->regs + VIDINTCON0);
+ 
+ 		val |= VIDINTCON0_INT_ENABLE;
+ 
+@@ -279,7 +188,7 @@ static int decon_enable_vblank(struct exynos_drm_crtc *crtc)
+ 			val |= VIDINTCON0_FRAMESEL0_VSYNC;
+ 		}
+ 
+-		writel(val, ctx->regs + VIDINTCON0);
++		writel_relaxed(val, ctx->regs + VIDINTCON0);
+ 	}
+ 
+ 	return 0;
+@@ -287,18 +196,7 @@ static int decon_enable_vblank(struct exynos_drm_crtc *crtc)
+ 
+ static void decon_disable_vblank(struct exynos_drm_crtc *crtc)
+ {
+-	struct decon_context *ctx = crtc->ctx;
+-	u32 val;
+-
+-	if (test_and_clear_bit(0, &ctx->irq_flags)) {
+-		val = readl(ctx->regs + VIDINTCON0);
+-
+-		val &= ~VIDINTCON0_INT_ENABLE;
+-		if (!ctx->i80_if)
+-			val &= ~VIDINTCON0_INT_FRAME;
+-
+-		writel(val, ctx->regs + VIDINTCON0);
+-	}
++	/* Keep VSYNC IRQ alive on Exynos 3475 so phoc flips continuously */
+ }
+ 
+ static void decon_win_set_pixfmt(struct decon_context *ctx, unsigned int win,
+@@ -308,7 +206,7 @@ static void decon_win_set_pixfmt(struct decon_context *ctx, unsigned int win,
+ 	int padding;
+ 	unsigned int shift = ctx->data->wincon_burstlen_shift;
+ 
+-	val = readl(ctx->regs + WINCON(win));
++	val = readl_relaxed(ctx->regs + WINCON(win));
+ 	val &= ~WINCONx_BPPMODE_MASK;
+ 
+ 	switch (fb->format->format) {
+@@ -371,7 +269,7 @@ static void decon_win_set_pixfmt(struct decon_context *ctx, unsigned int win,
+ 		val |= WINCONx_BURSTLEN_8WORD(shift);
+ 	}
+ 
+-	writel(val, ctx->regs + WINCON(win));
++	writel_relaxed(val, ctx->regs + WINCON(win));
+ }
+ 
+ static void decon_win_set_colkey(struct decon_context *ctx, unsigned int win)
+@@ -383,8 +281,8 @@ static void decon_win_set_colkey(struct decon_context *ctx, unsigned int win)
+ 
+ 	keycon1 = WxKEYCON1_COLVAL(0xffffffff);
+ 
+-	writel(keycon0, ctx->regs + WKEYCON0_BASE(win));
+-	writel(keycon1, ctx->regs + WKEYCON1_BASE(win));
++	writel_relaxed(keycon0, ctx->regs + WKEYCON0_BASE(win));
++	writel_relaxed(keycon1, ctx->regs + WKEYCON1_BASE(win));
+ }
+ 
+ static void decon_atomic_begin(struct exynos_drm_crtc *crtc)
+@@ -392,6 +290,7 @@ static void decon_atomic_begin(struct exynos_drm_crtc *crtc)
+ 	struct decon_context *ctx = crtc->ctx;
+ 	int i;
+ 
++	/* Keep VSYNC IRQ enabled for continuous flips */
+ 	for (i = 0; i < WINDOWS_NR; i++)
+ 		decon_shadow_protect_win(ctx, i, true);
+ }
+@@ -403,6 +302,7 @@ static void decon_update_plane(struct exynos_drm_crtc *crtc,
+ 				to_exynos_plane_state(plane->base.state);
+ 	struct decon_context *ctx = crtc->ctx;
+ 	struct drm_framebuffer *fb = state->base.fb;
++	dma_addr_t fb_addr;
+ 	int padding;
+ 	unsigned long val, alpha;
+ 	unsigned int last_x;
+@@ -412,29 +312,28 @@ static void decon_update_plane(struct exynos_drm_crtc *crtc,
+ 	unsigned int pitch = fb->pitches[0];
+ 	unsigned int vidw_addr0_base = ctx->data->vidw_buf_start_base;
+ 
+-	/*
+-	 * SHADOWCON/PRTCON register is used for enabling timing.
+-	 *
+-	 * for example, once only width value of a register is set,
+-	 * if the dma is started then decon hardware could malfunction so
+-	 * with protect window setting, the register fields with prefix '_F'
+-	 * wouldn't be updated at vsync also but updated once unprotect window
+-	 * is set.
+-	 */
+-
+ 	/* buffer start address */
+-	val = (unsigned long)exynos_drm_fb_dma_addr(fb, 0);
+-	writel(val, ctx->regs + VIDW_BUF_START(vidw_addr0_base, win));
++	fb_addr = exynos_drm_fb_dma_addr(fb, 0);
++	val = (unsigned long)fb_addr;
++	writel_relaxed(val, ctx->regs + VIDW_BUF_START(vidw_addr0_base, win));
+ 
+ 	padding = (pitch / cpp) - fb->width;
+ 
+ 	/* buffer size */
+-	writel(fb->width + padding, ctx->regs + VIDW_WHOLE_X(win));
+-	writel(fb->height, ctx->regs + VIDW_WHOLE_Y(win));
++	if (win == 0) {
++		writel_relaxed(0x21c, ctx->regs + VIDW_WHOLE_X(win));
++		writel_relaxed(0x3c0, ctx->regs + VIDW_WHOLE_Y(win));
++		writel_relaxed(0, ctx->regs + VIDOSD_A(win));
++		writel_relaxed(0x004363bf, ctx->regs + VIDOSD_B(win));
++		writel_relaxed(0x0007e900, ctx->regs + VIDOSD_E(win));
++	} else {
++		writel_relaxed(fb->width + padding, ctx->regs + VIDW_WHOLE_X(win));
++		writel_relaxed(fb->height, ctx->regs + VIDW_WHOLE_Y(win));
++	}
+ 
+ 	/* offset from the start of the buffer to read */
+-	writel(state->src.x, ctx->regs + VIDW_OFFSET_X(win));
+-	writel(state->src.y, ctx->regs + VIDW_OFFSET_Y(win));
++	writel_relaxed(state->src.x, ctx->regs + VIDW_OFFSET_X(win));
++	writel_relaxed(state->src.y, ctx->regs + VIDW_OFFSET_Y(win));
+ 
+ 	DRM_DEV_DEBUG_KMS(ctx->dev, "start addr = 0x%lx\n",
+ 			(unsigned long)val);
+@@ -443,7 +342,7 @@ static void decon_update_plane(struct exynos_drm_crtc *crtc,
+ 
+ 	val = VIDOSDxA_TOPLEFT_X(state->crtc.x) |
+ 		VIDOSDxA_TOPLEFT_Y(state->crtc.y);
+-	writel(val, ctx->regs + VIDOSD_A(win));
++	writel_relaxed(val, ctx->regs + VIDOSD_A(win));
+ 
+ 	last_x = state->crtc.x + state->crtc.w;
+ 	if (last_x)
+@@ -454,7 +353,7 @@ static void decon_update_plane(struct exynos_drm_crtc *crtc,
+ 
+ 	val = VIDOSDxB_BOTRIGHT_X(last_x) | VIDOSDxB_BOTRIGHT_Y(last_y);
+ 
+-	writel(val, ctx->regs + VIDOSD_B(win));
++	writel_relaxed(val, ctx->regs + VIDOSD_B(win));
+ 
+ 	DRM_DEV_DEBUG_KMS(ctx->dev, "osd pos: tx = %d, ty = %d, bx = %d, by = %d\n",
+ 			state->crtc.x, state->crtc.y, last_x, last_y);
+@@ -464,13 +363,13 @@ static void decon_update_plane(struct exynos_drm_crtc *crtc,
+ 			VIDOSDxC_ALPHA0_G_F(0x0) |
+ 			VIDOSDxC_ALPHA0_B_F(0x0);
+ 
+-	writel(alpha, ctx->regs + VIDOSD_C(win));
++	writel_relaxed(alpha, ctx->regs + VIDOSD_C(win));
+ 
+ 	alpha = VIDOSDxD_ALPHA1_R_F(0xff) |
+ 			VIDOSDxD_ALPHA1_G_F(0xff) |
+ 			VIDOSDxD_ALPHA1_B_F(0xff);
+ 
+-	writel(alpha, ctx->regs + VIDOSD_D(win));
++	writel_relaxed(alpha, ctx->regs + VIDOSD_D(win));
+ 
+ 	decon_win_set_pixfmt(ctx, win, fb);
+ 
+@@ -479,17 +378,35 @@ static void decon_update_plane(struct exynos_drm_crtc *crtc,
+ 		decon_win_set_colkey(ctx, win);
+ 
+ 	/* wincon */
+-	val = readl(ctx->regs + WINCON(win));
+-	val |= WINCONx_TRIPLE_BUF_MODE;
++	val = readl_relaxed(ctx->regs + WINCON(win));
+ 	val |= WINCONx_ENWIN;
+-	writel(val, ctx->regs + WINCON(win));
++	writel_relaxed(val, ctx->regs + WINCON(win));
++
++	/* Flush CPU L1/L2 cache so DECON DMA sees cacheable dumb buffer pixels */
++	if (fb_addr)
++		dma_sync_single_for_device(ctx->dev, fb_addr,
++					   pitch * fb->height, DMA_TO_DEVICE);
++
++	if (win == 0)
++		j2_decon_hw_init_if_stopped(ctx);
++
++	/* Always restore full 540x960 OSD geometry for win0 on Exynos 3475 */
++	if (win == 0) {
++		writel_relaxed(0, ctx->regs + VIDOSD_A(0));
++		writel_relaxed(0x004363bf, ctx->regs + VIDOSD_B(0));
++		writel_relaxed(0x00ffffff, ctx->regs + VIDOSD_D(0));
++		writel_relaxed(0x0007e900, ctx->regs + VIDOSD_E(0));
++		writel_relaxed(0x21c, ctx->regs + VIDW_WHOLE_X(0));
++		writel_relaxed(0x3c0, ctx->regs + VIDW_WHOLE_Y(0));
++		writel_relaxed(0x8801, ctx->regs + VIDINTCON0);
++	}
+ 
+ 	/* Enable DMA channel and unprotect windows */
+-	decon_shadow_protect_win(ctx, win, false);
++	writel_relaxed(0x1, ctx->regs + SHADOWCON);
+ 
+-	val = readl(ctx->regs + DECON_UPDATE);
++	val = readl_relaxed(ctx->regs + DECON_UPDATE);
+ 	val |= DECON_UPDATE_STANDALONE_F;
+-	writel(val, ctx->regs + DECON_UPDATE);
++	writel_relaxed(val, ctx->regs + DECON_UPDATE);
+ }
+ 
+ static void decon_disable_plane(struct exynos_drm_crtc *crtc,
+@@ -503,13 +420,13 @@ static void decon_disable_plane(struct exynos_drm_crtc *crtc,
+ 	decon_shadow_protect_win(ctx, win, true);
+ 
+ 	/* wincon */
+-	val = readl(ctx->regs + WINCON(win));
++	val = readl_relaxed(ctx->regs + WINCON(win));
+ 	val &= ~WINCONx_ENWIN;
+-	writel(val, ctx->regs + WINCON(win));
++	writel_relaxed(val, ctx->regs + WINCON(win));
+ 
+-	val = readl(ctx->regs + DECON_UPDATE);
++	val = readl_relaxed(ctx->regs + DECON_UPDATE);
+ 	val |= DECON_UPDATE_STANDALONE_F;
+-	writel(val, ctx->regs + DECON_UPDATE);
++	writel_relaxed(val, ctx->regs + DECON_UPDATE);
+ }
+ 
+ static void decon_atomic_flush(struct exynos_drm_crtc *crtc)
+@@ -517,6 +434,7 @@ static void decon_atomic_flush(struct exynos_drm_crtc *crtc)
+ 	struct decon_context *ctx = crtc->ctx;
+ 	int i;
+ 
++	/* Keep VSYNC IRQ enabled for continuous flips */
+ 	for (i = 0; i < WINDOWS_NR; i++)
+ 		decon_shadow_protect_win(ctx, i, false);
+ 	exynos_crtc_handle_event(crtc);
+@@ -524,19 +442,12 @@ static void decon_atomic_flush(struct exynos_drm_crtc *crtc)
+ 
+ static void decon_init(struct decon_context *ctx)
+ {
+-	u32 val;
+-
+-	writel(VIDCON0_SWRESET, ctx->regs + VIDCON0);
+-
+-	val = VIDOUTCON0_DISP_IF_0_ON;
+-	if (!ctx->i80_if)
+-		val |= VIDOUTCON0_RGBIF;
+-	writel(val, ctx->regs + VIDOUTCON0);
+-
+-	writel(VCLKCON0_CLKVALUP | VCLKCON0_VCLKFREE, ctx->regs + VCLKCON0);
+-
+-	if (!ctx->i80_if)
+-		writel(VIDCON1_VCLK_HOLD, ctx->regs + VIDCON1(0));
++	/* Keep S-Boot initialized DECON running without SWRESET */
++	writel_relaxed(0x01000000, ctx->regs + VIDOUTCON0);
++	writel_relaxed(0x00000101, ctx->regs + VCLKCON0);
++	writel_relaxed(0, ctx->regs + VCLKCON1);
++	writel_relaxed(0, ctx->regs + VCLKCON2);
++	writel_relaxed(0x1, ctx->regs + SHADOWCON);
+ }
+ 
+ static void decon_atomic_enable(struct exynos_drm_crtc *crtc)
+@@ -551,6 +462,7 @@ static void decon_atomic_enable(struct exynos_drm_crtc *crtc)
+ 	}
+ 
+ 	decon_init(ctx);
++	j2_decon_hw_init_if_stopped(ctx);
+ 
+ 	/* if vblank was enabled status, enable it again. */
+ 	if (test_and_clear_bit(0, &ctx->irq_flags))
+@@ -569,6 +481,7 @@ static void decon_atomic_disable(struct exynos_drm_crtc *crtc)
+ 	 * suspend that connector. Otherwise we might try to scan from
+ 	 * a destroyed buffer later.
+ 	 */
++	/* Keep VSYNC IRQ enabled for continuous flips */
+ 	for (i = 0; i < WINDOWS_NR; i++)
+ 		decon_disable_plane(crtc, &ctx->planes[i]);
+ 
+@@ -592,11 +505,11 @@ static irqreturn_t decon_irq_handler(int irq, void *dev_id)
+ 	struct decon_context *ctx = (struct decon_context *)dev_id;
+ 	u32 val, clear_bit;
+ 
+-	val = readl(ctx->regs + VIDINTCON1);
++	val = readl_relaxed(ctx->regs + VIDINTCON1);
+ 
+ 	clear_bit = ctx->i80_if ? VIDINTCON1_INT_I80 : VIDINTCON1_INT_FRAME;
+ 	if (val & clear_bit)
+-		writel(clear_bit, ctx->regs + VIDINTCON1);
++		writel_relaxed(clear_bit, ctx->regs + VIDINTCON1);
+ 
+ 	/* check the crtc is detached already from encoder */
+ 	if (!ctx->drm_dev)
+@@ -633,6 +546,7 @@ static int decon_bind(struct device *dev, struct device *master, void *data)
+ 		return ret;
+ 	}
+ 
++	/* Keep VSYNC IRQ enabled for continuous flips */
+ 	for (i = 0; i < WINDOWS_NR; i++) {
+ 		ctx->configs[i].pixel_formats = decon_formats;
+ 		ctx->configs[i].num_pixel_formats = ARRAY_SIZE(decon_formats);
+@@ -783,59 +697,14 @@ static void decon_remove(struct platform_device *pdev)
+ 
+ static int exynos7_decon_suspend(struct device *dev)
+ {
+-	struct decon_context *ctx = dev_get_drvdata(dev);
+-
+-	clk_disable_unprepare(ctx->vclk);
+-	clk_disable_unprepare(ctx->eclk);
+-	clk_disable_unprepare(ctx->aclk);
+-	clk_disable_unprepare(ctx->pclk);
+-
++	/* Keep DISPAUD clocks enabled to avoid APB bus hang */
+ 	return 0;
+ }
+ 
+ static int exynos7_decon_resume(struct device *dev)
+ {
+-	struct decon_context *ctx = dev_get_drvdata(dev);
+-	int ret;
+-
+-	ret = clk_prepare_enable(ctx->pclk);
+-	if (ret < 0) {
+-		DRM_DEV_ERROR(dev, "Failed to prepare_enable the pclk [%d]\n",
+-			      ret);
+-		goto err_pclk_enable;
+-	}
+-
+-	ret = clk_prepare_enable(ctx->aclk);
+-	if (ret < 0) {
+-		DRM_DEV_ERROR(dev, "Failed to prepare_enable the aclk [%d]\n",
+-			      ret);
+-		goto err_aclk_enable;
+-	}
+-
+-	ret = clk_prepare_enable(ctx->eclk);
+-	if  (ret < 0) {
+-		DRM_DEV_ERROR(dev, "Failed to prepare_enable the eclk [%d]\n",
+-			      ret);
+-		goto err_eclk_enable;
+-	}
+-
+-	ret = clk_prepare_enable(ctx->vclk);
+-	if  (ret < 0) {
+-		DRM_DEV_ERROR(dev, "Failed to prepare_enable the vclk [%d]\n",
+-			      ret);
+-		goto err_vclk_enable;
+-	}
+-
++	/* Keep bootloader/userspace DISPAUD clock state untouched */
+ 	return 0;
+-
+-err_vclk_enable:
+-	clk_disable_unprepare(ctx->eclk);
+-err_eclk_enable:
+-	clk_disable_unprepare(ctx->aclk);
+-err_aclk_enable:
+-	clk_disable_unprepare(ctx->pclk);
+-err_pclk_enable:
+-	return ret;
+ }
+ 
+ static DEFINE_RUNTIME_DEV_PM_OPS(exynos7_decon_pm_ops, exynos7_decon_suspend,
+diff --git a/drivers/gpu/drm/exynos/exynos_drm_dma.c b/drivers/gpu/drm/exynos/exynos_drm_dma.c
+index 734741c80..9d2fba9d4 100644
+--- a/drivers/gpu/drm/exynos/exynos_drm_dma.c
++++ b/drivers/gpu/drm/exynos/exynos_drm_dma.c
+@@ -100,7 +100,7 @@ int exynos_drm_register_dma(struct drm_device *drm, struct device *dev,
+ 			 dev_name(dev));
+ 	}
+ 
+-	if (!IS_ENABLED(CONFIG_EXYNOS_IOMMU))
++	if (!IS_ENABLED(CONFIG_EXYNOS_IOMMU) || !device_iommu_mapped(dev))
+ 		return 0;
+ 
+ 	if (!priv->mapping) {
+diff --git a/drivers/gpu/drm/exynos/exynos_drm_drv.c b/drivers/gpu/drm/exynos/exynos_drm_drv.c
+index 9ee300868..1f4f6c06e 100644
+--- a/drivers/gpu/drm/exynos/exynos_drm_drv.c
++++ b/drivers/gpu/drm/exynos/exynos_drm_drv.c
+@@ -287,7 +287,7 @@ static int exynos_drm_bind(struct device *dev)
+ 	if (ret < 0)
+ 		goto err_cleanup_poll;
+ 
+-	drm_client_setup(drm, NULL);
++	/* drm_client_setup(drm, NULL); */
+ 
+ 	return 0;
+ 
+diff --git a/drivers/gpu/drm/exynos/exynos_drm_gem.c b/drivers/gpu/drm/exynos/exynos_drm_gem.c
+index acb8def74..030685a74 100644
+--- a/drivers/gpu/drm/exynos/exynos_drm_gem.c
++++ b/drivers/gpu/drm/exynos/exynos_drm_gem.c
+@@ -289,9 +289,10 @@ static int exynos_drm_gem_mmap_buffer(struct exynos_drm_gem *exynos_gem,
+ 	if (vm_size > exynos_gem->base.size)
+ 		return -EINVAL;
+ 
+-	ret = dma_mmap_attrs(drm_dev_dma_dev(drm_dev), vma, exynos_gem->cookie,
+-			     exynos_gem->dma_addr, exynos_gem->base.size,
+-			     exynos_gem->dma_attrs);
++	/* Use normal cacheable mapping on ARMv7 to avoid unaligned strh SIGBUS */
++	ret = remap_pfn_range(vma, vma->vm_start,
++			      __phys_to_pfn(exynos_gem->dma_addr),
++			      vm_size, vma_get_page_prot(vma));
+ 	if (ret < 0) {
+ 		DRM_ERROR("failed to mmap.\n");
+ 		return ret;
+@@ -342,9 +343,9 @@ int exynos_drm_gem_dumb_create(struct drm_file *file_priv,
+ 	 */
+ 
+ 	if (is_drm_iommu_supported(dev))
+-		flags = EXYNOS_BO_NONCONTIG | EXYNOS_BO_WC;
++		flags = EXYNOS_BO_NONCONTIG | EXYNOS_BO_CACHABLE;
+ 	else
+-		flags = EXYNOS_BO_CONTIG | EXYNOS_BO_WC;
++		flags = EXYNOS_BO_CONTIG | EXYNOS_BO_CACHABLE;
+ 
+ 	exynos_gem = exynos_drm_gem_create(dev, flags, args->size, false);
+ 	if (IS_ERR(exynos_gem)) {
+diff --git a/drivers/gpu/drm/panel/panel-samsung-s6e88a0-ams452ef01.c b/drivers/gpu/drm/panel/panel-samsung-s6e88a0-ams452ef01.c
+index 2178e03e4..caf3724a9 100644
+--- a/drivers/gpu/drm/panel/panel-samsung-s6e88a0-ams452ef01.c
++++ b/drivers/gpu/drm/panel/panel-samsung-s6e88a0-ams452ef01.c
+@@ -90,23 +90,7 @@ static void s6e88a0_ams452ef01_off(struct s6e88a0_ams452ef01 *ctx)
+ 
+ static int s6e88a0_ams452ef01_prepare(struct drm_panel *panel)
+ {
+-	struct s6e88a0_ams452ef01 *ctx = to_s6e88a0_ams452ef01(panel);
+-	int ret;
+-
+-	ret = regulator_bulk_enable(ARRAY_SIZE(ctx->supplies), ctx->supplies);
+-	if (ret < 0)
+-		return ret;
+-
+-	s6e88a0_ams452ef01_reset(ctx);
+-
+-	ret = s6e88a0_ams452ef01_on(ctx);
+-	if (ret < 0) {
+-		gpiod_set_value_cansleep(ctx->reset_gpio, 0);
+-		regulator_bulk_disable(ARRAY_SIZE(ctx->supplies),
+-				       ctx->supplies);
+-		return ret;
+-	}
+-
++	/* Keep S-Boot initialized AMOLED panel running */
+ 	return 0;
+ }
+ 
+@@ -123,17 +107,17 @@ static int s6e88a0_ams452ef01_unprepare(struct drm_panel *panel)
+ }
+ 
+ static const struct drm_display_mode s6e88a0_ams452ef01_mode = {
+-	.clock = (540 + 88 + 4 + 20) * (960 + 14 + 2 + 8) * 60 / 1000,
++	.clock = (540 + 55 + 4 + 36) * (960 + 14 + 1 + 9) * 60 / 1000,
+ 	.hdisplay = 540,
+-	.hsync_start = 540 + 88,
+-	.hsync_end = 540 + 88 + 4,
+-	.htotal = 540 + 88 + 4 + 20,
++	.hsync_start = 540 + 55,
++	.hsync_end = 540 + 55 + 4,
++	.htotal = 540 + 55 + 4 + 36,
+ 	.vdisplay = 960,
+ 	.vsync_start = 960 + 14,
+-	.vsync_end = 960 + 14 + 2,
+-	.vtotal = 960 + 14 + 2 + 8,
+-	.width_mm = 56,
+-	.height_mm = 100,
++	.vsync_end = 960 + 14 + 1,
++	.vtotal = 960 + 14 + 1 + 9,
++	.width_mm = 58,
++	.height_mm = 104,
+ };
+ 
+ static int s6e88a0_ams452ef01_get_modes(struct drm_panel *panel,
+@@ -182,7 +166,7 @@ static int s6e88a0_ams452ef01_probe(struct mipi_dsi_device *dsi)
+ 		return ret;
+ 	}
+ 
+-	ctx->reset_gpio = devm_gpiod_get(dev, "reset", GPIOD_OUT_LOW);
++	ctx->reset_gpio = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
+ 	if (IS_ERR(ctx->reset_gpio)) {
+ 		ret = PTR_ERR(ctx->reset_gpio);
+ 		dev_err(dev, "Failed to get reset-gpios: %d\n", ret);
+diff --git a/drivers/input/touchscreen/zinitix.c b/drivers/input/touchscreen/zinitix.c
+index 7bb2d1f4d..dfa21136f 100644
+--- a/drivers/input/touchscreen/zinitix.c
++++ b/drivers/input/touchscreen/zinitix.c
+@@ -362,10 +362,16 @@ static int zinitix_init_regulators(struct bt541_ts_data *bt541)
+ 
+ static int zinitix_send_power_on_sequence(struct bt541_ts_data *bt541)
+ {
+-	int error;
++	int error = -ENXIO;
++	int i;
+ 	struct i2c_client *client = bt541->client;
+ 
+-	error = zinitix_write_u16(client, 0xc000, 0x0001);
++	for (i = 0; i < 3; i++) {
++		error = zinitix_write_u16(client, 0xc000, 0x0001);
++		if (!error)
++			break;
++		msleep(50);
++	}
+ 	if (error) {
+ 		dev_err(&client->dev,
+ 			"Failed to send power sequence(vendor cmd enable)\n");
+diff --git a/drivers/mmc/host/dw_mmc-exynos.c b/drivers/mmc/host/dw_mmc-exynos.c
+index 6616f0cf9..ca1b4c16a 100644
+--- a/drivers/mmc/host/dw_mmc-exynos.c
++++ b/drivers/mmc/host/dw_mmc-exynos.c
+@@ -101,6 +101,23 @@ static inline u8 dw_mci_exynos_get_ciu_div(struct dw_mci *host)
+ 		return SDMMC_CLKSEL_GET_DIV(mci_readl(host, CLKSEL)) + 1;
+ }
+ 
++static u32 exynos3475_fmp_smc(u32 cmd, u32 arg1, u32 arg2, u32 arg3)
++{
++	register u32 r0 asm("r0") = cmd;
++	register u32 r1 asm("r1") = arg1;
++	register u32 r2 asm("r2") = arg2;
++	register u32 r3 asm("r3") = arg3;
++
++	asm volatile(
++		".arch_extension sec\n\t"
++		"dsb sy\n\t"
++		"smc #0\n\t"
++		: "+r"(r0), "+r"(r1), "+r"(r2), "+r"(r3)
++		:
++		: "memory", "cc");
++	return r0;
++}
++
+ static void dw_mci_exynos_config_smu(struct dw_mci *host)
+ {
+ 	struct dw_mci_exynos_priv_data *priv = host->priv;
+@@ -112,12 +129,25 @@ static void dw_mci_exynos_config_smu(struct dw_mci *host)
+ 	if (priv->ctrl_type == DW_MCI_TYPE_EXYNOS5420_SMU ||
+ 		priv->ctrl_type == DW_MCI_TYPE_EXYNOS7_SMU ||
+ 		priv->ctrl_type == DW_MCI_TYPE_EXYNOS7870_SMU) {
++		u32 mpsec;
++
++		if (of_machine_is_compatible("samsung,exynos3475")) {
++			exynos3475_fmp_smc(0x81000020, 2, 0, 0);
++			exynos3475_fmp_smc(0x81000020, 1, 0, 0);
++		}
++		mpsec = mci_readl(host, MPSECURITY);
+ 		mci_writel(host, MPSBEGIN0, 0);
+ 		mci_writel(host, MPSEND0, SDMMC_ENDING_SEC_NR_MAX);
+-		mci_writel(host, MPSCTRL0, SDMMC_MPSCTRL_SECURE_WRITE_BIT |
++		mci_writel(host, MPSCTRL0, SDMMC_MPSCTRL_SECURE_READ_BIT |
++			   SDMMC_MPSCTRL_SECURE_WRITE_BIT |
+ 			   SDMMC_MPSCTRL_NON_SECURE_READ_BIT |
+ 			   SDMMC_MPSCTRL_VALID |
+ 			   SDMMC_MPSCTRL_NON_SECURE_WRITE_BIT);
++		if (of_machine_is_compatible("samsung,exynos3475")) {
++			mpsec &= ~0x20001000;
++			mpsec |= 0x90188000;
++			mci_writel(host, MPSECURITY, mpsec);
++		}
+ 	}
+ }
+ 
+@@ -128,10 +158,20 @@ static int dw_mci_exynos_priv_init(struct dw_mci *host)
+ 	dw_mci_exynos_config_smu(host);
+ 
+ 	if (priv->ctrl_type >= DW_MCI_TYPE_EXYNOS5420) {
+-		priv->saved_strobe_ctrl = mci_readl(host, HS400_DLINE_CTRL);
+-		priv->saved_dqs_en = mci_readl(host, HS400_DQS_EN);
+-		priv->saved_dqs_en |= AXI_NON_BLOCKING_WR;
+-		mci_writel(host, HS400_DQS_EN, priv->saved_dqs_en);
++		if (of_machine_is_compatible("samsung,exynos3475")) {
++			/* Exact Exynos 3475 stock non-HS400 defaults */
++			mci_writel(host, HS400_DQS_EN, 0x00131500);
++			mci_writel(host, HS400_ASYNC_FIFO_CTRL, 0);
++			mci_writel(host, HS400_DLINE_CTRL, 0x00020040);
++			writel(readl(host->regs + 0x110) & ~3, host->regs + 0x110);
++			priv->saved_strobe_ctrl = mci_readl(host, HS400_DLINE_CTRL);
++			priv->saved_dqs_en = mci_readl(host, HS400_DQS_EN);
++		} else {
++			priv->saved_strobe_ctrl = mci_readl(host, HS400_DLINE_CTRL);
++			priv->saved_dqs_en = mci_readl(host, HS400_DQS_EN);
++			priv->saved_dqs_en |= AXI_NON_BLOCKING_WR;
++			mci_writel(host, HS400_DQS_EN, priv->saved_dqs_en);
++		}
+ 		if (!priv->dqs_delay)
+ 			priv->dqs_delay =
+ 				DQS_CTRL_GET_RD_DELAY(priv->saved_strobe_ctrl);
+@@ -623,7 +663,7 @@ static u32 dw_mci_exynos_get_drto_clks(struct dw_mci *host)
+ 
+ /* Common capabilities of Exynos4/Exynos5 SoC */
+ static unsigned long exynos_dwmmc_caps[4] = {
+-	MMC_CAP_1_8V_DDR | MMC_CAP_8_BIT_DATA,
++	MMC_CAP_8_BIT_DATA,
+ 	0,
+ 	0,
+ 	0,
+diff --git a/drivers/mmc/host/dw_mmc.c b/drivers/mmc/host/dw_mmc.c
+index b01db04c3..d8135527d 100644
+--- a/drivers/mmc/host/dw_mmc.c
++++ b/drivers/mmc/host/dw_mmc.c
+@@ -1214,9 +1214,19 @@ static void dw_mci_submit_data(struct dw_mci *host, struct mmc_data *data)
+ 
+ 		mci_writel(host, RINTSTS, SDMMC_INT_TXDR | SDMMC_INT_RXDR);
+ 
++		if (of_machine_is_compatible("samsung,exynos3475")) {
++			writel(0, host->regs + 0x1200);
++			writel(0xffffffff, host->regs + 0x1204);
++			writel(0xf1, host->regs + 0x120c);
++		}
++
+ 		spin_lock_irqsave(&host->irq_lock, irqflags);
+ 		temp = mci_readl(host, INTMASK);
+-		temp |= SDMMC_INT_TXDR | SDMMC_INT_RXDR;
++		if (of_machine_is_compatible("samsung,exynos3475") &&
++		    !(data->flags & MMC_DATA_WRITE))
++			temp |= SDMMC_INT_RXDR;
++		else
++			temp |= SDMMC_INT_TXDR | SDMMC_INT_RXDR;
+ 		mci_writel(host, INTMASK, temp);
+ 		spin_unlock_irqrestore(&host->irq_lock, irqflags);
+ 
+@@ -2461,6 +2471,20 @@ static void dw_mci_pull_data32(struct dw_mci *host, void *buf, int cnt)
+ 	}
+ }
+ 
++static inline void j2_fifo_writeq(void __iomem *reg, u64 val)
++{
++	mci_fifo_writeq(reg, val);
++	udelay(1);
++}
++
++static inline u64 j2_fifo_readq(void __iomem *reg)
++{
++	u32 lo = __raw_readl(reg);
++	u32 hi = __raw_readl(reg + 4);
++
++	return (u64)lo | ((u64)hi << 32);
++}
++
+ static void dw_mci_push_data64(struct dw_mci *host, void *buf, int cnt)
+ {
+ 	struct mmc_data *data = host->data;
+@@ -2474,7 +2498,7 @@ static void dw_mci_push_data64(struct dw_mci *host, void *buf, int cnt)
+ 		cnt -= len;
+ 
+ 		if (host->part_buf_count == 8) {
+-			mci_fifo_writeq(host->fifo_reg,	host->part_buf);
++			j2_fifo_writeq(host->fifo_reg,	host->part_buf);
+ 			host->part_buf_count = 0;
+ 		}
+ 	}
+@@ -2491,7 +2515,7 @@ static void dw_mci_push_data64(struct dw_mci *host, void *buf, int cnt)
+ 			cnt -= len;
+ 			/* push data from aligned buffer into fifo */
+ 			for (i = 0; i < items; ++i)
+-				mci_fifo_writeq(host->fifo_reg,	aligned_buf[i]);
++				j2_fifo_writeq(host->fifo_reg,	aligned_buf[i]);
+ 		}
+ 	} else
+ #endif
+@@ -2499,7 +2523,7 @@ static void dw_mci_push_data64(struct dw_mci *host, void *buf, int cnt)
+ 		u64 *pdata = buf;
+ 
+ 		for (; cnt >= 8; cnt -= 8)
+-			mci_fifo_writeq(host->fifo_reg, *pdata++);
++			j2_fifo_writeq(host->fifo_reg, *pdata++);
+ 		buf = pdata;
+ 	}
+ 	/* put anything remaining in the part_buf */
+@@ -2508,7 +2532,7 @@ static void dw_mci_push_data64(struct dw_mci *host, void *buf, int cnt)
+ 		/* Push data if we have reached the expected data length */
+ 		if ((data->bytes_xfered + init_cnt) ==
+ 		    (data->blksz * data->blocks))
+-			mci_fifo_writeq(host->fifo_reg, host->part_buf);
++			j2_fifo_writeq(host->fifo_reg, host->part_buf);
+ 	}
+ }
+ 
+@@ -2524,7 +2548,7 @@ static void dw_mci_pull_data64(struct dw_mci *host, void *buf, int cnt)
+ 			int i;
+ 
+ 			for (i = 0; i < items; ++i)
+-				aligned_buf[i] = mci_fifo_readq(host->fifo_reg);
++				aligned_buf[i] = j2_fifo_readq(host->fifo_reg);
+ 
+ 			/* memcpy from aligned buffer into output buffer */
+ 			memcpy(buf, aligned_buf, len);
+@@ -2537,11 +2561,11 @@ static void dw_mci_pull_data64(struct dw_mci *host, void *buf, int cnt)
+ 		u64 *pdata = buf;
+ 
+ 		for (; cnt >= 8; cnt -= 8)
+-			*pdata++ = mci_fifo_readq(host->fifo_reg);
++			*pdata++ = j2_fifo_readq(host->fifo_reg);
+ 		buf = pdata;
+ 	}
+ 	if (cnt) {
+-		host->part_buf = mci_fifo_readq(host->fifo_reg);
++		host->part_buf = j2_fifo_readq(host->fifo_reg);
+ 		dw_mci_pull_final_bytes(host, buf, cnt);
+ 	}
+ }
+@@ -2855,8 +2879,15 @@ static irqreturn_t dw_mci_interrupt(int irq, void *dev_id)
+ 
+ 		if (pending & SDMMC_INT_TXDR) {
+ 			mci_writel(host, RINTSTS, SDMMC_INT_TXDR);
+-			if (host->dir_status == MMC_DATA_WRITE && host->sg)
++			if (host->dir_status == MMC_DATA_WRITE && host->sg) {
+ 				dw_mci_write_data_pio(host);
++				if (!host->sg && of_machine_is_compatible("samsung,exynos3475"))
++					mci_writel(host, INTMASK,
++						   mci_readl(host, INTMASK) & ~SDMMC_INT_TXDR);
++			} else if (of_machine_is_compatible("samsung,exynos3475")) {
++				mci_writel(host, INTMASK,
++					   mci_readl(host, INTMASK) & ~SDMMC_INT_TXDR);
++			}
+ 		}
+ 
+ 		if (pending & SDMMC_INT_CMD_DONE) {
+@@ -3024,6 +3055,10 @@ static void dw_mci_init_dma(struct dw_mci *host)
+ 	int addr_config;
+ 	struct device *dev = host->dev;
+ 
++	/* Exynos 3475 uses 128-byte FMP descriptors (desc-size=4); use PIO mode */
++	if (of_machine_is_compatible("samsung,exynos3475"))
++		goto no_dma;
++
+ 	/*
+ 	* Check tansfer mode from HCON[17:16]
+ 	* Clear the ambiguous description of dw_mmc databook:
+diff --git a/drivers/pinctrl/samsung/pinctrl-exynos-arm.c b/drivers/pinctrl/samsung/pinctrl-exynos-arm.c
+index 94cbeefb8..15b2e136b 100644
+--- a/drivers/pinctrl/samsung/pinctrl-exynos-arm.c
++++ b/drivers/pinctrl/samsung/pinctrl-exynos-arm.c
+@@ -248,6 +248,135 @@ const struct samsung_pinctrl_of_match_data exynos3250_of_data __initconst = {
+ 	.num_ctrl	= ARRAY_SIZE(exynos3250_pin_ctrl),
+ };
+ 
++static const struct samsung_pin_bank_type exynos5433_bank_type_off = {
++	.fld_width = { 4, 1, 2, 4, 2, 2, },
++	.reg_offset = { 0x00, 0x04, 0x08, 0x0c, 0x10, 0x14, },
++};
++
++static const struct samsung_pin_bank_type exynos5433_bank_type_alive = {
++	.fld_width = { 4, 1, 2, 4, },
++	.reg_offset = { 0x00, 0x04, 0x08, 0x0c, },
++};
++
++/* pin banks of exynos3475 pin-controller 0 (ALIVE) */
++static const struct samsung_pin_bank_data exynos3475_pin_banks0[] __initconst = {
++	EXYNOS5433_PIN_BANK_EINTW(8, 0x000, "gpa0", 0x00),
++	EXYNOS5433_PIN_BANK_EINTW(8, 0x020, "gpa1", 0x04),
++	EXYNOS5433_PIN_BANK_EINTW(3, 0x040, "gpq0", 0x08),
++};
++
++/* pin banks of exynos3475 pin-controller 1 (AUD) */
++static const struct samsung_pin_bank_data exynos3475_pin_banks1[] __initconst = {
++	EXYNOS5433_PIN_BANK_EINTG(4, 0x000, "gpz0", 0x00),
++	EXYNOS5433_PIN_BANK_EINTG(4, 0x020, "gpz1", 0x04),
++};
++
++/* pin banks of exynos3475 pin-controller 2 (ESE) */
++static const struct samsung_pin_bank_data exynos3475_pin_banks2[] __initconst = {
++	EXYNOS5433_PIN_BANK_EINTG(4, 0x000, "gpc4", 0x00),
++};
++
++/* pin banks of exynos3475 pin-controller 3 (FSYS) */
++static const struct samsung_pin_bank_data exynos3475_pin_banks3[] __initconst = {
++	EXYNOS5433_PIN_BANK_EINTG(3, 0x000, "gpr0", 0x00),
++	EXYNOS5433_PIN_BANK_EINTG(8, 0x020, "gpr1", 0x04),
++	EXYNOS5433_PIN_BANK_EINTG(2, 0x040, "gpr2", 0x08),
++	EXYNOS5433_PIN_BANK_EINTG(4, 0x060, "gpr3", 0x0c),
++	EXYNOS5433_PIN_BANK_EINTG(6, 0x080, "gpr4", 0x10),
++};
++
++/* pin banks of exynos3475 pin-controller 4 (MIF) */
++static const struct samsung_pin_bank_data exynos3475_pin_banks4[] __initconst = {
++	EXYNOS5433_PIN_BANK_EINTG(2, 0x000, "gpm0", 0x00),
++};
++
++/* pin banks of exynos3475 pin-controller 5 (NFC) */
++static const struct samsung_pin_bank_data exynos3475_pin_banks5[] __initconst = {
++	EXYNOS5433_PIN_BANK_EINTG(4, 0x000, "gpc2", 0x00),
++};
++
++/* pin banks of exynos3475 pin-controller 6 (TOP) */
++static const struct samsung_pin_bank_data exynos3475_pin_banks6[] __initconst = {
++	EXYNOS5433_PIN_BANK_EINTG(8, 0x020, "gpb0", 0x00),
++	EXYNOS5433_PIN_BANK_EINTG(2, 0x040, "gpb1", 0x04),
++	EXYNOS5433_PIN_BANK_EINTG(3, 0x060, "gpc0", 0x08),
++	EXYNOS5433_PIN_BANK_EINTG(4, 0x080, "gpc1", 0x0C),
++	EXYNOS5433_PIN_BANK_EINTG(8, 0x0A0, "gpd0", 0x10),
++	EXYNOS5433_PIN_BANK_EINTG(8, 0x0C0, "gpd1", 0x14),
++	EXYNOS5433_PIN_BANK_EINTG(4, 0x0E0, "gpd2", 0x18),
++	EXYNOS5433_PIN_BANK_EINTG(3, 0x100, "gpe0", 0x1C),
++	EXYNOS5433_PIN_BANK_EINTG(4, 0x120, "gpf0", 0x20),
++	EXYNOS5433_PIN_BANK_EINTG(4, 0x140, "gpf1", 0x24),
++};
++
++/* pin banks of exynos3475 pin-controller 7 (TOUCH) */
++static const struct samsung_pin_bank_data exynos3475_pin_banks7[] __initconst = {
++	EXYNOS5433_PIN_BANK_EINTG(3, 0x000, "gpc3", 0x00),
++};
++
++static const struct samsung_pin_ctrl exynos3475_pin_ctrl[] __initconst = {
++	{
++		/* pin-controller instance 0 Alive data */
++		.pin_banks	= exynos3475_pin_banks0,
++		.nr_banks	= ARRAY_SIZE(exynos3475_pin_banks0),
++		.eint_gpio_init = exynos_eint_gpio_init,
++		.eint_wkup_init = exynos_eint_wkup_init,
++		.suspend	= exynos_pinctrl_suspend,
++		.resume		= exynos_pinctrl_resume,
++	}, {
++		/* pin-controller instance 1 AUD data */
++		.pin_banks	= exynos3475_pin_banks1,
++		.nr_banks	= ARRAY_SIZE(exynos3475_pin_banks1),
++	}, {
++		/* pin-controller instance 2 ESE data */
++		.pin_banks	= exynos3475_pin_banks2,
++		.nr_banks	= ARRAY_SIZE(exynos3475_pin_banks2),
++		.eint_gpio_init = exynos_eint_gpio_init,
++		.suspend	= exynos_pinctrl_suspend,
++		.resume		= exynos_pinctrl_resume,
++	}, {
++		/* pin-controller instance 3 FSYS data */
++		.pin_banks	= exynos3475_pin_banks3,
++		.nr_banks	= ARRAY_SIZE(exynos3475_pin_banks3),
++		.eint_gpio_init = exynos_eint_gpio_init,
++		.suspend	= exynos_pinctrl_suspend,
++		.resume		= exynos_pinctrl_resume,
++	}, {
++		/* pin-controller instance 4 MIF data */
++		.pin_banks	= exynos3475_pin_banks4,
++		.nr_banks	= ARRAY_SIZE(exynos3475_pin_banks4),
++		.eint_gpio_init = exynos_eint_gpio_init,
++		.suspend	= exynos_pinctrl_suspend,
++		.resume		= exynos_pinctrl_resume,
++	}, {
++		/* pin-controller instance 5 NFC data */
++		.pin_banks	= exynos3475_pin_banks5,
++		.nr_banks	= ARRAY_SIZE(exynos3475_pin_banks5),
++		.eint_gpio_init = exynos_eint_gpio_init,
++		.suspend	= exynos_pinctrl_suspend,
++		.resume		= exynos_pinctrl_resume,
++	}, {
++		/* pin-controller instance 6 TOP data */
++		.pin_banks	= exynos3475_pin_banks6,
++		.nr_banks	= ARRAY_SIZE(exynos3475_pin_banks6),
++		.eint_gpio_init = exynos_eint_gpio_init,
++		.suspend	= exynos_pinctrl_suspend,
++		.resume		= exynos_pinctrl_resume,
++	}, {
++		/* pin-controller instance 7 TOUCH data */
++		.pin_banks	= exynos3475_pin_banks7,
++		.nr_banks	= ARRAY_SIZE(exynos3475_pin_banks7),
++		.eint_gpio_init = exynos_eint_gpio_init,
++		.suspend	= exynos_pinctrl_suspend,
++		.resume		= exynos_pinctrl_resume,
++	},
++};
++
++const struct samsung_pinctrl_of_match_data exynos3475_of_data __initconst = {
++	.ctrl		= exynos3475_pin_ctrl,
++	.num_ctrl	= ARRAY_SIZE(exynos3475_pin_ctrl),
++};
++
+ /* pin banks of exynos4210 pin-controller 0 */
+ static const struct samsung_pin_bank_data exynos4210_pin_banks0[] __initconst = {
+ 	/* Must start with EINTG banks, ordered by EINT group number. */
+diff --git a/drivers/pinctrl/samsung/pinctrl-exynos.c b/drivers/pinctrl/samsung/pinctrl-exynos.c
+index c45da9f13..694a40b56 100644
+--- a/drivers/pinctrl/samsung/pinctrl-exynos.c
++++ b/drivers/pinctrl/samsung/pinctrl-exynos.c
+@@ -619,6 +619,25 @@ static const struct exynos_irq_chip exynos4210_wkup_irq_chip __initconst = {
+ 	.set_eint_wakeup_mask = exynos_pinctrl_set_eint_wakeup_mask,
+ };
+ 
++static const struct exynos_irq_chip exynos3475_wkup_irq_chip __initconst = {
++	.chip = {
++		.name = "exynos3475_wkup_irq_chip",
++		.irq_unmask = exynos_irq_unmask,
++		.irq_mask = exynos_irq_mask,
++		.irq_ack = exynos_irq_ack,
++		.irq_set_type = exynos_irq_set_type,
++		.irq_set_wake = exynos_wkup_irq_set_wake,
++		.irq_request_resources = exynos_irq_request_resources,
++		.irq_release_resources = exynos_irq_release_resources,
++	},
++	.eint_con = EXYNOS7_WKUP_ECON_OFFSET,
++	.eint_mask = EXYNOS7_WKUP_EMASK_OFFSET,
++	.eint_pend = EXYNOS7_WKUP_EPEND_OFFSET,
++	.eint_num_wakeup_reg = 1,
++	.eint_wake_mask_reg = EXYNOS3475_EINT_WAKEUP_MASK,
++	.set_eint_wakeup_mask = exynos_pinctrl_set_eint_wakeup_mask,
++};
++
+ static const struct exynos_irq_chip exynos7_wkup_irq_chip __initconst = {
+ 	.chip = {
+ 		.name = "exynos7_wkup_irq_chip",
+@@ -679,6 +698,8 @@ static const struct of_device_id exynos_wkup_irq_ids[] = {
+ 			.data = &gs101_wkup_irq_chip },
+ 	{ .compatible = "samsung,s5pv210-wakeup-eint",
+ 			.data = &s5pv210_wkup_irq_chip },
++	{ .compatible = "samsung,exynos3475-wakeup-eint",
++			.data = &exynos3475_wkup_irq_chip },
+ 	{ .compatible = "samsung,exynos4210-wakeup-eint",
+ 			.data = &exynos4210_wkup_irq_chip },
+ 	{ .compatible = "samsung,exynos7-wakeup-eint",
+diff --git a/drivers/pinctrl/samsung/pinctrl-exynos.h b/drivers/pinctrl/samsung/pinctrl-exynos.h
+index c9c38f898..560e48111 100644
+--- a/drivers/pinctrl/samsung/pinctrl-exynos.h
++++ b/drivers/pinctrl/samsung/pinctrl-exynos.h
+@@ -27,6 +27,9 @@
+ #define EXYNOS_WKUP_ECON_OFFSET		0xE00
+ #define EXYNOS_WKUP_EMASK_OFFSET	0xF00
+ #define EXYNOS_WKUP_EPEND_OFFSET	0xF40
++#define EXYNOS3475_WKUP_ECON_OFFSET	0x700
++#define EXYNOS3475_WKUP_EMASK_OFFSET	0x900
++#define EXYNOS3475_WKUP_EPEND_OFFSET	0xA00
+ #define EXYNOS7_WKUP_ECON_OFFSET	0x700
+ #define EXYNOS7_WKUP_EMASK_OFFSET	0x900
+ #define EXYNOS7_WKUP_EPEND_OFFSET	0xA00
+diff --git a/drivers/pinctrl/samsung/pinctrl-samsung.c b/drivers/pinctrl/samsung/pinctrl-samsung.c
+index 646d39901..e072ecef0 100644
+--- a/drivers/pinctrl/samsung/pinctrl-samsung.c
++++ b/drivers/pinctrl/samsung/pinctrl-samsung.c
+@@ -1461,6 +1461,8 @@ static const struct of_device_id samsung_pinctrl_dt_match[] = {
+ #ifdef CONFIG_PINCTRL_EXYNOS_ARM
+ 	{ .compatible = "samsung,exynos3250-pinctrl",
+ 		.data = &exynos3250_of_data },
++	{ .compatible = "samsung,exynos3475-pinctrl",
++		.data = &exynos3475_of_data },
+ 	{ .compatible = "samsung,exynos4210-pinctrl",
+ 		.data = &exynos4210_of_data },
+ 	{ .compatible = "samsung,exynos4x12-pinctrl",
+diff --git a/drivers/pinctrl/samsung/pinctrl-samsung.h b/drivers/pinctrl/samsung/pinctrl-samsung.h
+index bb02fb49b..9565326ef 100644
+--- a/drivers/pinctrl/samsung/pinctrl-samsung.h
++++ b/drivers/pinctrl/samsung/pinctrl-samsung.h
+@@ -385,6 +385,7 @@ extern const struct samsung_pinctrl_of_match_data artpec8_of_data;
+ extern const struct samsung_pinctrl_of_match_data artpec9_of_data;
+ extern const struct samsung_pinctrl_of_match_data exynos2200_of_data;
+ extern const struct samsung_pinctrl_of_match_data exynos3250_of_data;
++extern const struct samsung_pinctrl_of_match_data exynos3475_of_data;
+ extern const struct samsung_pinctrl_of_match_data exynos4210_of_data;
+ extern const struct samsung_pinctrl_of_match_data exynos4x12_of_data;
+ extern const struct samsung_pinctrl_of_match_data exynos5250_of_data;
+diff --git a/drivers/power/supply/Kconfig b/drivers/power/supply/Kconfig
+index ee7dc5f26..b2b4f6c7b 100644
+--- a/drivers/power/supply/Kconfig
++++ b/drivers/power/supply/Kconfig
+@@ -1203,4 +1203,18 @@ config MACSMC_POWER
+ 
+ 	  Say Y or M here if you have an Apple Silicon based Mac.
+ 
++config FUEL_GAUGE_SM5703
++	tristate "Silicon Mitus SM5703 fuel gauge driver"
++	depends on I2C
++	help
++	  Say Y here to enable support for the Silicon Mitus SM5703
++	  fuel gauge used in Samsung Galaxy J2 (SM-J200F).
++
++config CHARGER_SM5703
++	tristate "Silicon Mitus SM5703 charger status driver"
++	depends on I2C
++	help
++	  Say Y here to enable read-only charging status support for the
++	  Silicon Mitus SM5703 charger used in Samsung Galaxy J2 (SM-J200F).
++
+ endif # POWER_SUPPLY
+diff --git a/drivers/power/supply/Makefile b/drivers/power/supply/Makefile
+index f3c0d1006..40225d795 100644
+--- a/drivers/power/supply/Makefile
++++ b/drivers/power/supply/Makefile
+@@ -135,3 +135,5 @@ obj-$(CONFIG_CHARGER_QCOM_SMB2)	+= qcom_smbx.o
+ obj-$(CONFIG_FUEL_GAUGE_MM8013)	+= mm8013.o
+ obj-$(CONFIG_MACSMC_POWER)	+= macsmc-power.o
+ obj-$(CONFIG_CHARGER_MAX77759)	+= max77759_charger.o
++obj-$(CONFIG_FUEL_GAUGE_SM5703)	+= sm5703_fuelgauge.o
++obj-$(CONFIG_CHARGER_SM5703)	+= sm5703_charger.o
+diff --git a/drivers/rtc/Kconfig b/drivers/rtc/Kconfig
+index 73ec9230e..019838afa 100644
+--- a/drivers/rtc/Kconfig
++++ b/drivers/rtc/Kconfig
+@@ -2200,6 +2200,13 @@ config RTC_DRV_S32G
+ 
+ comment "HID Sensor RTC drivers"
+ 
++config RTC_DRV_S2MPU04
++	tristate "Samsung S2MPU04 PMIC RTC (standalone I2C)"
++	depends on I2C
++	help
++	  Minimal standalone RTC driver for the Samsung S2MPU04 PMIC RTC bank
++	  used on Exynos 3475 (Samsung Galaxy J2 / SM-J200F).
++
+ config RTC_DRV_HID_SENSOR_TIME
+ 	tristate "HID Sensor Time"
+ 	depends on USB_HID
+diff --git a/drivers/rtc/Makefile b/drivers/rtc/Makefile
+index 46f1a0fc2..2a0b9094e 100644
+--- a/drivers/rtc/Makefile
++++ b/drivers/rtc/Makefile
+@@ -180,6 +180,7 @@ obj-$(CONFIG_RTC_DRV_SPEAR)	+= rtc-spear.o
+ obj-$(CONFIG_RTC_DRV_STARFIRE)	+= rtc-starfire.o
+ obj-$(CONFIG_RTC_DRV_STK17TA8)	+= rtc-stk17ta8.o
+ obj-$(CONFIG_RTC_DRV_ST_LPC)	+= rtc-st-lpc.o
++obj-$(CONFIG_RTC_DRV_S2MPU04)	+= rtc-s2mpu04.o
+ obj-$(CONFIG_RTC_DRV_STM32) 	+= rtc-stm32.o
+ obj-$(CONFIG_RTC_DRV_STMP)	+= rtc-stmp3xxx.o
+ obj-$(CONFIG_RTC_DRV_SUN4V)	+= rtc-sun4v.o
+diff --git a/drivers/soc/samsung/exynos-chipid.c b/drivers/soc/samsung/exynos-chipid.c
+index ad41691cf..6eb744bf8 100644
+--- a/drivers/soc/samsung/exynos-chipid.c
++++ b/drivers/soc/samsung/exynos-chipid.c
+@@ -48,6 +48,7 @@ static const struct exynos_soc_id {
+ 	/* List ordered by SoC name */
+ 	/* Compatible with: samsung,exynos4210-chipid */
+ 	{ "EXYNOS3250", 0xE3472000 },
++	{ "EXYNOS3475", 0xE3475000 },
+ 	{ "EXYNOS4210", 0x43200000 },	/* EVT0 revision */
+ 	{ "EXYNOS4210", 0x43210000 },
+ 	{ "EXYNOS4212", 0x43220000 },
+diff --git a/drivers/tty/serial/samsung_tty.c b/drivers/tty/serial/samsung_tty.c
+index 7ce8f2f99..262c667b4 100644
+--- a/drivers/tty/serial/samsung_tty.c
++++ b/drivers/tty/serial/samsung_tty.c
+@@ -2474,6 +2474,11 @@ static const struct s3c24xx_serial_drv_data s5pv210_serial_drv_data = {
+ 		.has_fracval	= 1,				\
+ 	}							\
+ 
++static const struct s3c24xx_serial_drv_data exynos3475_serial_drv_data = {
++	EXYNOS_COMMON_SERIAL_DRV_DATA,
++	.fifosize = { 64, 256, 256 },
++};
++
+ static const struct s3c24xx_serial_drv_data exynos4210_serial_drv_data = {
+ 	EXYNOS_COMMON_SERIAL_DRV_DATA,
+ 	.fifosize = { 256, 64, 16, 16 },
+@@ -2604,6 +2609,9 @@ static const struct platform_device_id s3c24xx_serial_driver_ids[] = {
+ 	}, {
+ 		.name		= "s5pv210-uart",
+ 		.driver_data	= (kernel_ulong_t)S5PV210_SERIAL_DRV_DATA,
++	}, {
++		.name		= "exynos3475-uart",
++		.driver_data	= (kernel_ulong_t)&exynos3475_serial_drv_data,
+ 	}, {
+ 		.name		= "exynos4210-uart",
+ 		.driver_data	= (kernel_ulong_t)EXYNOS4210_SERIAL_DRV_DATA,
+@@ -2636,6 +2644,8 @@ static const struct of_device_id s3c24xx_uart_dt_match[] = {
+ 		.data = S3C6400_SERIAL_DRV_DATA },
+ 	{ .compatible = "samsung,s5pv210-uart",
+ 		.data = S5PV210_SERIAL_DRV_DATA },
++	{ .compatible = "samsung,exynos3475-uart",
++		.data = &exynos3475_serial_drv_data },
+ 	{ .compatible = "samsung,exynos4210-uart",
+ 		.data = EXYNOS4210_SERIAL_DRV_DATA },
+ 	{ .compatible = "samsung,exynos5433-uart",
+diff --git a/drivers/usb/dwc2/platform.c b/drivers/usb/dwc2/platform.c
+index 3df9b198d..af746ff87 100644
+--- a/drivers/usb/dwc2/platform.c
++++ b/drivers/usb/dwc2/platform.c
+@@ -436,6 +436,70 @@ int dwc2_check_core_version(struct dwc2_hsotg *hsotg)
+  * in the device private data. This allows the driver to access the dwc2_hsotg
+  * structure on subsequent calls to driver methods for this device.
+  */
++static void dwc2_exynos3475_usb2phy_init(void)
++{
++	void __iomem *pmu, *phy, *fsys;
++	u32 val;
++
++	pmu = ioremap(0x10460000, 0x1000);
++	phy = ioremap(0x135c0000, 0x1000);
++	fsys = ioremap(0x13730000, 0x1000);
++	if (!pmu || !phy || !fsys)
++		goto out;
++
++	/* Disable USB2.0 PHY isolation in PMU */
++	val = readl_relaxed(pmu + 0x738);
++	writel_relaxed(val | BIT(0), pmu + 0x738);
++	usleep_range(1000, 1500);
++
++	/* Clear SIDDQ (power on USB2.0 PHY) */
++	val = readl_relaxed(phy + 0x54);
++	writel_relaxed(val & ~BIT(6), phy + 0x54);
++	usleep_range(1000, 1500);
++
++	/* Clear bypass, force sleep/suspend, DP/DM pull-down, OTG disable */
++	val = readl_relaxed(phy + 0x34);
++	writel_relaxed(val & ~0x1c, phy + 0x34);
++
++	val = readl_relaxed(phy + 0x08);
++	writel_relaxed((val & ~0x4f) | 0x10, phy + 0x08);
++
++	/* Clear COMMONONN */
++	val = readl_relaxed(phy + 0x10);
++	writel_relaxed(val & ~BIT(0), phy + 0x10);
++
++	/* Tune PHY parameters for Exynos 3475/7580 device mode */
++	val = readl_relaxed(phy + 0x1c);
++	val &= ~((0xf << 22) | (0x3 << 15) | (0x7 << 6));
++	val |= (0xe << 22) | (0x2 << 15) | (0x5 << 6);
++	writel_relaxed(val, phy + 0x1c);
++
++	/* Reset PHY and OTG link */
++	val = readl_relaxed(phy + 0x54);
++	writel_relaxed(val | 0x80000001, phy + 0x54);
++	val = readl_relaxed(phy + 0x8c);
++	writel_relaxed(val | 0x18, phy + 0x8c);
++	usleep_range(1000, 1500);
++	val = readl_relaxed(phy + 0x54);
++	writel_relaxed(val & ~0x80000001, phy + 0x54);
++	val = readl_relaxed(phy + 0x8c);
++	writel_relaxed(val & ~0x18, phy + 0x8c);
++	usleep_range(1000, 1500);
++
++	/* Select PHY clock in CMU_FSYS OTG20 USERMUX (bit 12) */
++	val = readl_relaxed(fsys + 0x220);
++	writel_relaxed(val | BIT(12), fsys + 0x220);
++	usleep_range(1000, 1500);
++
++out:
++	if (fsys)
++		iounmap(fsys);
++	if (phy)
++		iounmap(phy);
++	if (pmu)
++		iounmap(pmu);
++}
++
+ static int dwc2_driver_probe(struct platform_device *dev)
+ {
+ 	struct dwc2_hsotg *hsotg;
+@@ -466,6 +530,10 @@ static int dwc2_driver_probe(struct platform_device *dev)
+ 	dev_dbg(&dev->dev, "mapped PA %08lx to VA %p\n",
+ 		(unsigned long)res->start, hsotg->regs);
+ 
++	if (of_device_is_compatible(dev->dev.of_node, "samsung,s3c6400-hsotg") &&
++	    res->start == 0x13580000)
++		dwc2_exynos3475_usb2phy_init();
++
+ 	retval = dwc2_lowlevel_hw_init(hsotg);
+ 	if (retval)
+ 		return retval;
+diff --git a/include/linux/soc/samsung/exynos-regs-pmu.h b/include/linux/soc/samsung/exynos-regs-pmu.h
+index db8a7ca81..6ff862cac 100644
+--- a/include/linux/soc/samsung/exynos-regs-pmu.h
++++ b/include/linux/soc/samsung/exynos-regs-pmu.h
+@@ -45,6 +45,7 @@
+ /* Value for EXYNOS_EINT_WAKEUP_MASK disabling all external wakeup interrupts */
+ #define EXYNOS_EINT_WAKEUP_MASK_DISABLED	0xffffffff
+ #define EXYNOS_EINT_WAKEUP_MASK			0x0604
++#define EXYNOS3475_EINT_WAKEUP_MASK		0x0608
+ #define S5P_WAKEUP_MASK				0x0608
+ #define S5P_WAKEUP_MASK2				0x0614
+ 
+@@ -183,6 +184,8 @@
+ #define S5P_CORE_LOCAL_PWR_EN			0x3
+ #define S5P_CORE_WAKEUP_FROM_LOCAL_CFG		(0x3 << 8)
+ #define S5P_CORE_AUTOWAKEUP_EN			(1 << 31)
++#define EXYNOS3475_AUTOWAKEUP_EN		BIT(8)
++#define EXYNOS3475_INIT_WAKEUP_FROM_LOWPWR	(15 << 16)
+ 
+ /* Only for S5Pv210 */
+ #define S5PV210_EINT_WAKEUP_MASK	0xC004

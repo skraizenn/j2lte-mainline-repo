@@ -48,8 +48,8 @@
 		regulator-max-microvolt = <3000000>;
 		gpio = <&gpc3 2 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
-		regulator-boot-on;
-		regulator-always-on;
+		startup-delay-us = <100000>;
+		off-on-delay-us = <150000>;
 	};
 
 	disp_vdd: regulator-disp-vdd {
@@ -300,6 +300,38 @@
 		};
 	};
 
+	i2c_5: i2c@13850000 {
+		compatible = "samsung,s3c2440-i2c";
+		reg = <0x13850000 0x1000>;
+		interrupts = <GIC_SPI 426 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&cmu_peri CLK_ACLK_PERI_PCLK_I2C5_PCLK>;
+		clock-names = "i2c";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&i2c5_bus>;
+		samsung,i2c-sda-delay = <100>;
+		samsung,i2c-max-bus-freq = <400000>;
+		status = "okay";
+
+		accelerometer@1d {
+			compatible = "st,lis2hh12";
+			reg = <0x1d>;
+			interrupt-parent = <&gpa1>;
+			interrupts = <0 IRQ_TYPE_EDGE_RISING 0>;
+			mount-matrix = "0", "-1", "0",
+				       "-1", "0", "0",
+				       "0", "0", "1";
+		};
+
+		proximity@60 {
+			compatible = "capella,cm36672p";
+			reg = <0x60>;
+			interrupt-parent = <&gpa1>;
+			interrupts = <7 IRQ_TYPE_EDGE_FALLING 0>;
+		};
+	};
+
 	i2c_6: i2c@13860000 {
 		compatible = "samsung,s3c2440-i2c";
 		reg = <0x13860000 0x1000>;
@@ -347,7 +379,7 @@
 	};
 
 	decon: decon@14830000 {
-		compatible = "samsung,exynos7580-decon";
+		compatible = "samsung,exynos7870-decon";
 		reg = <0x14830000 0x10000>;
 		interrupts = <GIC_SPI 196 IRQ_TYPE_LEVEL_HIGH>,
 			     <GIC_SPI 195 IRQ_TYPE_LEVEL_HIGH>;
@@ -358,7 +390,7 @@
 			 <&cmu_dispaud CLK_SCLK_DISP_DECON_INT_VCLK>;
 		clock-names = "pclk_decon0", "aclk_decon0",
 			      "decon0_eclk", "decon0_vclk";
-		status = "disabled";
+		status = "okay";
 
 		ports {
 			#address-cells = <1>;
@@ -379,13 +411,13 @@
 		interrupts = <GIC_SPI 201 IRQ_TYPE_LEVEL_HIGH>;
 		clocks = <&cmu_dispaud CLK_ACLK_DISPAUD_133_ACLK_DISP>,
 			 <&oscclk>;
-		clock-names = "bus_clk", "sclk_mipi";
+		clock-names = "bus_clk", "pll_clk";
 		samsung,pll-clock-frequency = <26000000>;
-		samsung,burst-clock-frequency = <490000000>;
+		samsung,burst-clock-frequency = <500000000>;
 		samsung,esc-clock-frequency = <15000000>;
 		#address-cells = <1>;
 		#size-cells = <0>;
-		status = "disabled";
+		status = "okay";
 
 		ports {
 			#address-cells = <1>;
@@ -402,7 +434,7 @@
 				reg = <1>;
 				dsi_out: endpoint {
 					remote-endpoint = <&panel_in>;
-					samsung,burst-clock-frequency = <490000000>;
+					samsung,burst-clock-frequency = <500000000>;
 					samsung,esc-clock-frequency = <15000000>;
 					data-lanes = <0 1>;
 				};
@@ -433,6 +465,44 @@
 		interrupt-names = "job", "mmu", "gpu";
 		clocks = <&cmu_g3d CLK_ACLK_G3D_667_ACLK_G3D_CLK>;
 		status = "okay";
+	};
+
+	hsi2c_0: i2c@13870000 {
+		compatible = "samsung,exynos7-hsi2c";
+		reg = <0x13870000 0x1000>;
+		interrupts = <GIC_SPI 428 IRQ_TYPE_LEVEL_HIGH>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&hs_i2c0_bus>;
+		clocks = <&cmu_peri CLK_ACLK_PERI_PCLK_HSI2C0_IPCLK>;
+		clock-names = "hsi2c";
+		clock-frequency = <400000>;
+		status = "okay";
+
+		charger@49 {
+			compatible = "siliconmitus,sm5703-charger";
+			reg = <0x49>;
+		};
+	};
+
+	hsi2c_2: i2c@104c0000 {
+		compatible = "samsung,exynos7-hsi2c";
+		reg = <0x104c0000 0x2000>;
+		interrupts = <GIC_SPI 384 IRQ_TYPE_LEVEL_HIGH>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&hs_i2c2_bus>;
+		clocks = <&cmu_mif CLK_ACLK_MIF_FIX_50_PCLK_HSI2C_MIF_PCLK>;
+		clock-names = "hsi2c";
+		clock-frequency = <400000>;
+		status = "okay";
+
+		rtc@6 {
+			compatible = "samsung,s2mpu04-rtc";
+			reg = <0x06>;
+		};
 	};
 
 	usb@13580000 {

@@ -8,6 +8,7 @@ license="MIT"
 arch="armv7"
 options="!check !archcheck"
 depends="
+	android-tools-mkbootimg
 	firmware-samsung-j2lte
 	linux-samsung-j2lte-mainline
 	postmarketos-base
@@ -17,7 +18,6 @@ source="
 	deviceinfo
 	10-j2-nm.conf
 	90-j2-rfkill.rules
-	wpa_supplicant.confd
 "
 
 build() {
@@ -30,12 +30,9 @@ package() {
 		"$pkgdir/etc/NetworkManager/conf.d/10-j2.conf"
 	install -Dm644 "$srcdir/90-j2-rfkill.rules" \
 		"$pkgdir/etc/udev/rules.d/90-j2-rfkill.rules"
-	install -Dm644 "$srcdir/wpa_supplicant.confd" \
-		"$pkgdir/etc/conf.d/wpa_supplicant"
 }
 sha512sums="
-3ead623c716941dbf4302ccf26a4a1ab112e60b37ff1c1c6f94823e95e03b18e8fde6fc59514f8953a6dd193f263b69a5c190e3c9fe08f86bb84c9840e546732  deviceinfo
+0603cbd485d108597a28923af992e030ab7d4b4e8d1ed0ac4bf5c083c12e8b78acb5f1e0a741a6b8373a373e6aac591b1cbe608bd91ed71d8eab3de79d1b1d4c  deviceinfo
 373c1c14c19c34ca61b90e191b8caca7c93600082ade03a63123decf64c743f1566f784580ea7b4ef3b0886014c982b06289515008691f6a1e3a071d60658073  10-j2-nm.conf
 0071cafed18619ddabca1eb5380e2a488746ad7561625f866c14f8cb1e6474f7286388b40531c7fb4cec25481925a8f940483235048a4e0057d418bd19ea0614  90-j2-rfkill.rules
-7ac50d56cb9b28f7e839f390db9947c54daafd50e62845e2abb02e0096b4b775d36030537e53731aebf62d5d441fdfeb550509cedb27082b3ada800e4f59bb6e  wpa_supplicant.confd
 "
