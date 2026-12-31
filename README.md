@@ -4,7 +4,7 @@ Mainline Linux `7.4.0`, based on upstream `torvalds/linux` v7.4
 (`87b69755cfd30f028f8f8822a7f1ea88036f7d88`). The kernel patch, device tree,
 configuration, and board drivers are maintained in [`linux-7.4/`](linux-7.4/).
 
-## Working (Verified on Real Hardware)
+## Working on real hardware (Linux 7.4)
 - **4/4 Cortex-A7 SMP cores** (`4 × 52 = 208 BogoMIPS`, 1.3 GHz)
 - **Full L1/L2 D-Cache ON** (`CR_C=1`, `SCTLR.TRE=0`, `DACR=0xFFFFFFFF`, keep `TTB_FLAGS_SMP` on `TTBR0`, `CONFIG_VMSPLIT_2G=y`, `986 MiB` RAM, ~0.7s boot)
 - **microSD Read + Write** (`mmc_2@13560000` -> `mmc0`, `rw` ext4, `j2_fifo_readq()`, `mci_fifo_writeq()` + `udelay(1)`, `SDMMC_INT_TXDR` masked after TX)
@@ -17,24 +17,26 @@ configuration, and board drivers are maintained in [`linux-7.4/`](linux-7.4/).
 - **Mali-T720 GPU** (`gpu@11400000`, `panfrost 1.2.0`, `440 MHz`, `/dev/dri/renderD128`)
 - **Phosh 0.59** (`simpledrm` + `squeekboard` + `gnome-control-center` with `gsd-rfkill` & `XDG_CURRENT_DESKTOP=Phosh:GNOME`)
 
-## Known Issues / WIP
-- **Sensors (`i2c_5@13850000`: `lis2hh12` accel + `cm36672p`/`vcnl4000` proximity)**: **WORKING on Linux `7.4.0`!** (cold-boot automatic; `S2MPU04 LDO23` `1.8V VIO` + `LDO25` `3.3V VLED` enabled in `rtc-s2mpu04.c`, `SM5703 LDO3` `3.0V VDD_SENSOR` enabled in `sm5703_charger.c`, mainline `st_accel_i2c` + `vcnl4000` drivers).
-- **SM5703 flashlight/torch LED & vibrator (`sm5703-torch`, `sm5703-vibrator` on `2-0049`)**: **WORKING on Linux `7.4.0`!** (exposed via `/sys/class/leds/` inside `sm5703_charger.c`: `sm5703-torch` brightness `0..31` using `FLEDCNTL4`/`FLEDCNTL1` + `CNTL` flash boost mode, `sm5703-vibrator` `0..1` using `LDOOUT2CNTL` `3.3V`).
-- **SM5703 charger status (`sm5703-charger` `2-0049` on `hsi2c@13870000`)**: **WORKING on Linux `7.4.0`!** (`samsung,exynos7-hsi2c`, read-only `sm5703_charger.c`, exposes `online`/`status`/`health`/`input_current_limit`).
-- **Hardware RTC (`s2mpu04-rtc` `2-0006` on `hsi2c@104c0000`)**: **WORKING on Linux `7.4.0`!** (`samsung,exynos7-hsi2c`, standalone `rtc-s2mpu04.c`, registered as `/dev/rtc0`, ticks across reboots).
-- **USB gadget (`dwc2@13580000`)**: **WORKING on Linux `7.4.0`!** (`0525:a4a2` High-Speed `RNDIS/Ethernet Gadget`, `cdc_ether`, enumerates automatically on cold boot).
+- **Sensors (`i2c_5@13850000`: `lis2hh12` accel + `cm36672p`/`vcnl4000` proximity)**: (cold-boot automatic; `S2MPU04 LDO23` `1.8V VIO` + `LDO25` `3.3V VLED` enabled in `rtc-s2mpu04.c`, `SM5703 LDO3` `3.0V VDD_SENSOR` enabled in `sm5703_charger.c`, mainline `st_accel_i2c` + `vcnl4000` drivers).
+- **SM5703 flashlight/torch LED & vibrator (`sm5703-torch`, `sm5703-vibrator` on `2-0049`)**: (exposed via `/sys/class/leds/` inside `sm5703_charger.c`: `sm5703-torch` brightness `0..31` using `FLEDCNTL4`/`FLEDCNTL1` + `CNTL` flash boost mode, `sm5703-vibrator` `0..1` using `LDOOUT2CNTL` `3.3V`).
+- **SM5703 charger status (`sm5703-charger` `2-0049` on `hsi2c@13870000`)**: (`samsung,exynos7-hsi2c`, read-only `sm5703_charger.c`, exposes `online`/`status`/`health`/`input_current_limit`).
+- **Hardware RTC (`s2mpu04-rtc` `2-0006` on `hsi2c@104c0000`)**: (`samsung,exynos7-hsi2c`, standalone `rtc-s2mpu04.c`, registered as `/dev/rtc0`, ticks across reboots).
+- **USB gadget (`dwc2@13580000`)**: (`0525:a4a2` High-Speed `RNDIS/Ethernet Gadget`, `cdc_ether`, enumerates automatically on cold boot).
   - Exact Exynos 3475 fixes applied:
     - `clk-exynos3475.c`: `CLK_MOUT_PHYCLK_USBOTG_OTG20_PHYCLOCK_USER` (`0x13730220`) gate bit `26 -> 12`.
     - `drivers/usb/dwc2/platform.c`: `dwc2_exynos3475_usb2phy_init()` disables PMU USB2.0 PHY isolation (`0x10460738 |= BIT(0)`), clears `SIDDQ`/`FORCESLEEP`/`FORCESUSPEND`/`OTGDISABLE`/`DP/DMPULLDOWN`/`COMMONONN`, applies stock `PHYPARAM0` tuning (`TXVREFTUNE=0xe`, `TXPREEMPAMPTUNE=0x2`, `SQRXTUNE=0x5`), resets PHY & OTG link, and sets `0x13730220 |= BIT(12)`.
 - **Native display (`exynos-drm` `decon@14830000` + `dsi@14800000` + `s6e88a0-ams452ef01`)**:
-  - **WORKING on Linux `7.4.0`!** (`/dev/dri/card0`, `DSI-1`, `540×960`, `58mm × 104mm`, continuous page-flips `0x59500000 <-> 0x59700000`, `GIC-0 228` `drm_decon` VSYNC IRQ firing continuously, Phosh 0.59 + Touch verified on real hardware).
+  - (`/dev/dri/card0`, `DSI-1`, `540×960`, `58mm × 104mm`, continuous page-flips `0x59500000 <-> 0x59700000`, `GIC-0 228` `drm_decon` VSYNC IRQ firing continuously, Phosh 0.59 + Touch verified on real hardware).
   - Exact Exynos 3475 fixes applied:
     - `clk-exynos3475.c`: converted the 5 `CMU_DISPAUD` `USERMUX` clocks (`0x14870200..0x210`) to read-only `FFACTOR(..., 1, 1)` (writing `0x14870200` hangs the bus) and kept `CLK_IGNORE_UNUSED`.
     - `exynos7_drm_decon.c`: switched to `writel_relaxed()`/`readl_relaxed()` (because `arm_heavy_mb()` in `writel()` drops writes to `0x14830000`), write `VIDCON0=0x3` first, restore `win=0` OSD geometry & `WHOLE_X/Y`, keep `VIDINTCON0=0x8801` enabled (`decon_disable_vblank()` no-op), flush CPU cache via `dma_sync_single_for_device()`, keep `DECON` clocks on in suspend, and remove `WINCONx_TRIPLE_BUF_MODE`.
     - `samsung-dsim.c`: keep S-Boot DSIM/PHY state and clocks alive (no-op suspend/resume/init/atomic_enable) to avoid APB bus hangs.
     - `panel-samsung-s6e88a0-ams452ef01.c`: request reset GPIO as `GPIOD_OUT_HIGH`, no-op `prepare()`, use exact `stock_j2lte.dts` timings (`hbp=36, hfp=55, hsa=4, vbp=9, vfp=14, vsa=1, 37490 kHz, 58×104 mm`).
     - `exynos_drm_gem.c`: `EXYNOS_BO_CACHABLE` + `remap_pfn_range(..., vma_get_page_prot(vma))` to prevent `SIGBUS` / alignment traps under `pixman` on non-coherent ARMv7.
-- **Charger/MUIC (`SM5703`)**: Hardware charges autonomously; no mainline driver yet.
+
+## Known Issues / WIP
+
+- **SM5703 MUIC**: charging works autonomously and charger status is exposed, but MUIC support is not implemented in mainline.
 - **Backlight control**: not reliable. Standard DCS writes timed out (`xfer timed out: 39 06 ... b2 ...`, followed by `backlight DCS update failed: -110`). A polled experiment returned from sysfs writes without confirming panel acceptance; the display turned green/white and gradually dimmed. Avoid the experimental brightness path.
 - **Camera**: not ported. Exynos3475 FIMC-IS2 and the sensor pipeline are not integrated; no capture has been verified.
 - **Audio**: not ported. COD3025X, S2803X, and ADMA integration remain open.
