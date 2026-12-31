@@ -1,6 +1,8 @@
 # Samsung Galaxy J2 (2015) — SM-J200F (`samsung-j2lte`, Exynos 3475) Mainline
 
-Mainline Linux `6.10-rc7` (`ivoszbg/linux`, `dee7e914e7da210366173f88353be8a23eb08754`).
+Mainline Linux `7.4.0`, based on upstream `torvalds/linux` v7.4
+(`87b69755cfd30f028f8f8822a7f1ea88036f7d88`). The kernel patch, device tree,
+configuration, and board drivers are maintained in [`linux-7.4/`](linux-7.4/).
 
 ## Working (Verified on Real Hardware)
 - **4/4 Cortex-A7 SMP cores** (`4 × 52 = 208 BogoMIPS`, 1.3 GHz)
@@ -33,6 +35,11 @@ Mainline Linux `6.10-rc7` (`ivoszbg/linux`, `dee7e914e7da210366173f88353be8a23eb
     - `panel-samsung-s6e88a0-ams452ef01.c`: request reset GPIO as `GPIOD_OUT_HIGH`, no-op `prepare()`, use exact `stock_j2lte.dts` timings (`hbp=36, hfp=55, hsa=4, vbp=9, vfp=14, vsa=1, 37490 kHz, 58×104 mm`).
     - `exynos_drm_gem.c`: `EXYNOS_BO_CACHABLE` + `remap_pfn_range(..., vma_get_page_prot(vma))` to prevent `SIGBUS` / alignment traps under `pixman` on non-coherent ARMv7.
 - **Charger/MUIC (`SM5703`)**: Hardware charges autonomously; no mainline driver yet.
+- **Backlight control**: not reliable. Standard DCS writes timed out (`xfer timed out: 39 06 ... b2 ...`, followed by `backlight DCS update failed: -110`). A polled experiment returned from sysfs writes without confirming panel acceptance; the display turned green/white and gradually dimmed. Avoid the experimental brightness path.
+- **Camera**: not ported. Exynos3475 FIMC-IS2 and the sensor pipeline are not integrated; no capture has been verified.
+- **Audio**: not ported. COD3025X, S2803X, and ADMA integration remain open.
+- **Root on eMMC**: not verified. The eMMC SYSTEM-root test did not reach a usable Phosh session. Logs included `nftables failed to start`; one Phrog run reported `/dev/fuse` missing and `A connection to the bus can't be made`. USB gadget enumerated in one attempt, but the host interface had `NO-CARRIER` and SSH was unavailable. Use the microSD root path for testing.
+- **Suspend/resume and extended stability**: not systematically tested.
 
 ## Firmware (Not Included in Repo)
 Proprietary Broadcom firmware blobs are intentionally excluded from this public repository. Extract them from your own device's stock SM-J200F Android firmware and place them in `/lib/firmware/brcm/` (or package locally with `firmware-samsung-j2lte`):
@@ -49,3 +56,25 @@ Verified on real hardware:
 - Touchscreen (`Zinitix BT431`), hardware buttons (`gpio_keys`), battery gauge (`SM5703`), `reboot`/`poweroff`
 - Mali-T720 GPU (`panfrost 1.7.0`, `/dev/dri/renderD129`)
 - **Native `exynos-drm` (`card0`, `DSI-1`, `DECON` + `DSIM` + `s6e88a0-ams452ef01` + `GIC-0 228` VSYNC IRQ) running Phosh 0.59 + Touch**
+
+## Build and install
+
+Use [`INSTALL.md`](INSTALL.md) for the complete procedure. It builds the Linux
+7.4 kernel and Exynos 3475 DTB, embeds the minimal BusyBox initramfs, and
+packages `boot_mainline.img` using a BOOT image dumped from your own phone.
+The initramfs waits for and mounts the microSD's first partition,
+`/dev/mmcblk0p1`, as the root filesystem.
+
+Prepare an `armv7` postmarketOS/Alpine root filesystem separately. As described
+in `INSTALL.md`, format the microSD's first partition as ext4 and extract the
+root filesystem files onto it; then add locally supplied Broadcom firmware.
+The phone reads `/` from that SD partition. Flash only the newly built
+`boot_mainline.img` to the `BOOT` partition:
+
+```sh
+sudo heimdall flash --BOOT /path/to/boot_mainline.img
+```
+
+Do not flash a root image to eMMC. Leave all eMMC partitions untouched,
+especially `EFS`, `RADIO`, `CPEFS`, and `m9kefs*`. The exact build, packaging,
+SD preparation, and Download Mode commands are in [`INSTALL.md`](INSTALL.md).
