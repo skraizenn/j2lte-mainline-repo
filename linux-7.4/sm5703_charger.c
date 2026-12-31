@@ -10,7 +10,9 @@
 
 #include <linux/i2c.h>
 #include <linux/kernel.h>
+#include <linux/leds.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/power_supply.h>
 
@@ -22,8 +24,23 @@
 #define SM5703_VBUSCNTL		0x0D
 #define SM5703_CHGCNTL1		0x0E
 #define SM5703_CHGCNTL2		0x0F
+#define SM5703_FLEDCNTL1	0x14
+#define SM5703_FLEDCNTL4	0x17
+#define SM5703_LDOOUT2CNTL	0x1B
 #define SM5703_DEVICE_ID	0x1E
 #define SM5703_STATUS5		0x6B
+
+#define SM5703_OPMODE_MASK	0x07
+#define SM5703_OPMODE_FLASH_BST	0x06
+
+#define SM5703_FLEDEN_MASK	0x03
+#define SM5703_FLEDEN_DISABLE	0x00
+#define SM5703_FLEDEN_MOVIE	0x01
+#define SM5703_IMLED_MASK	0x1F
+
+#define SM5703_LDO2_EN		BIT(3)
+#define SM5703_LDO2_VSEL_MASK	0x07
+#define SM5703_LDO2_3V3		0x07
 
 #define SM5703_STATUS3_DONE	BIT(3)
 #define SM5703_STATUS3_TOPOFF	BIT(2)
@@ -37,11 +54,86 @@
 struct sm5703_charger {
 	struct i2c_client *client;
 	struct power_supply *psy;
+	struct led_classdev torch_cdev;
+	struct led_classdev vib_cdev;
+	struct mutex lock;
+	u8 saved_opmode;
+	bool torch_on;
 };
 
 static int sm5703_read(struct i2c_client *client, u8 reg)
 {
 	return i2c_smbus_read_byte_data(client, reg);
+}
+
+static int sm5703_update_bits(struct i2c_client *client, u8 reg, u8 mask, u8 val)
+{
+	int cur = sm5703_read(client, reg);
+
+	if (cur < 0)
+		return cur;
+	return i2c_smbus_write_byte_data(client, reg, (cur & ~mask) | (val & mask));
+}
+
+static int sm5703_torch_set(struct led_classdev *cdev,
+			    enum led_brightness brightness)
+{
+	struct sm5703_charger *chg = container_of(cdev, struct sm5703_charger,
+						  torch_cdev);
+	int ret = 0;
+
+	mutex_lock(&chg->lock);
+	if (brightness == LED_OFF) {
+		ret = sm5703_update_bits(chg->client, SM5703_FLEDCNTL1,
+					 SM5703_FLEDEN_MASK,
+					 SM5703_FLEDEN_DISABLE);
+		if (chg->torch_on) {
+			sm5703_update_bits(chg->client, SM5703_CNTL,
+					   SM5703_OPMODE_MASK,
+					   chg->saved_opmode);
+			chg->torch_on = false;
+		}
+	} else {
+		u8 cur = min_t(unsigned int, brightness, SM5703_IMLED_MASK);
+
+		if (!chg->torch_on) {
+			int cntl = sm5703_read(chg->client, SM5703_CNTL);
+
+			if (cntl >= 0)
+				chg->saved_opmode = cntl & SM5703_OPMODE_MASK;
+			sm5703_update_bits(chg->client, SM5703_CNTL,
+					   SM5703_OPMODE_MASK,
+					   SM5703_OPMODE_FLASH_BST);
+			chg->torch_on = true;
+		}
+		ret = sm5703_update_bits(chg->client, SM5703_FLEDCNTL4,
+					 SM5703_IMLED_MASK, cur);
+		if (!ret)
+			ret = sm5703_update_bits(chg->client, SM5703_FLEDCNTL1,
+						 SM5703_FLEDEN_MASK,
+						 SM5703_FLEDEN_MOVIE);
+	}
+	mutex_unlock(&chg->lock);
+	return ret;
+}
+
+static int sm5703_vib_set(struct led_classdev *cdev,
+			  enum led_brightness brightness)
+{
+	struct sm5703_charger *chg = container_of(cdev, struct sm5703_charger,
+						  vib_cdev);
+	int ret;
+
+	mutex_lock(&chg->lock);
+	if (brightness == LED_OFF)
+		ret = sm5703_update_bits(chg->client, SM5703_LDOOUT2CNTL,
+					 SM5703_LDO2_EN, 0);
+	else
+		ret = sm5703_update_bits(chg->client, SM5703_LDOOUT2CNTL,
+					 SM5703_LDO2_EN | SM5703_LDO2_VSEL_MASK,
+					 SM5703_LDO2_EN | SM5703_LDO2_3V3);
+	mutex_unlock(&chg->lock);
+	return ret;
 }
 
 static int sm5703_charger_get_property(struct power_supply *psy,
@@ -128,6 +220,7 @@ static int sm5703_charger_probe(struct i2c_client *client)
 		return -ENOMEM;
 
 	chg->client = client;
+	mutex_init(&chg->lock);
 	psy_cfg.drv_data = chg;
 	psy_cfg.fwnode = dev_fwnode(&client->dev);
 
@@ -135,6 +228,18 @@ static int sm5703_charger_probe(struct i2c_client *client)
 					      &sm5703_charger_desc, &psy_cfg);
 	if (IS_ERR(chg->psy))
 		return PTR_ERR(chg->psy);
+
+	chg->torch_cdev.name = "sm5703-torch";
+	chg->torch_cdev.max_brightness = SM5703_IMLED_MASK;
+	chg->torch_cdev.brightness_set_blocking = sm5703_torch_set;
+	if (devm_led_classdev_register(&client->dev, &chg->torch_cdev))
+		dev_warn(&client->dev, "failed to register torch LED\n");
+
+	chg->vib_cdev.name = "sm5703-vibrator";
+	chg->vib_cdev.max_brightness = 1;
+	chg->vib_cdev.brightness_set_blocking = sm5703_vib_set;
+	if (devm_led_classdev_register(&client->dev, &chg->vib_cdev))
+		dev_warn(&client->dev, "failed to register vibrator LED\n");
 
 	st1 = sm5703_read(client, SM5703_STATUS1);
 	st3 = sm5703_read(client, SM5703_STATUS3);
