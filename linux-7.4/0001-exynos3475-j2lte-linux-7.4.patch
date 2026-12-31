@@ -512,7 +512,7 @@ index 480e568dd..f0ade1c6c 100644
  
  const struct dev_pm_ops samsung_dsim_pm_ops = {
 diff --git a/drivers/gpu/drm/exynos/exynos7_drm_decon.c b/drivers/gpu/drm/exynos/exynos7_drm_decon.c
-index 3ab5d3586..dae496c6f 100644
+index 3ab5d3586..3568f249e 100644
 --- a/drivers/gpu/drm/exynos/exynos7_drm_decon.c
 +++ b/drivers/gpu/drm/exynos/exynos7_drm_decon.c
 @@ -8,6 +8,8 @@
@@ -524,7 +524,7 @@ index 3ab5d3586..dae496c6f 100644
  #include <linux/component.h>
  #include <linux/kernel.h>
  #include <linux/of.h>
-@@ -122,12 +124,12 @@ static void decon_shadow_protect_win(struct decon_context *ctx,
+@@ -122,55 +124,12 @@ static void decon_shadow_protect_win(struct decon_context *ctx,
  
  	bits = SHADOWCON_WINx_PROTECT(shift, win);
  
@@ -535,64 +535,103 @@ index 3ab5d3586..dae496c6f 100644
  	else
  		val &= ~bits;
 -	writel(val, ctx->regs + SHADOWCON);
+-}
+-
+-static void decon_wait_for_vblank(struct decon_context *ctx)
+-{
+-	atomic_set(&ctx->wait_vsync_event, 1);
+-
+-	/*
+-	 * wait for DECON to signal VSYNC interrupt or return after
+-	 * timeout which is set to 50ms (refresh rate of 20).
+-	 */
+-	if (!wait_event_timeout(ctx->wait_vsync_queue,
+-				!atomic_read(&ctx->wait_vsync_event),
+-				HZ/20))
+-		DRM_DEV_DEBUG_KMS(ctx->dev, "vblank wait timed out.\n");
+-}
+-
+-static void decon_clear_channels(struct decon_context *ctx)
+-{
+-	unsigned int win, ch_enabled = 0;
+-	u32 val;
+-
+-	/* Check if any channel is enabled. */
+-	for (win = 0; win < WINDOWS_NR; win++) {
+-		val = readl(ctx->regs + WINCON(win));
+-
+-		if (val & WINCONx_ENWIN) {
+-			decon_shadow_protect_win(ctx, win, true);
+-
+-			val &= ~WINCONx_ENWIN;
+-			writel(val, ctx->regs + WINCON(win));
+-			ch_enabled = 1;
+-
+-			decon_shadow_protect_win(ctx, win, false);
+-		}
+-	}
+-
+-	val = readl(ctx->regs + DECON_UPDATE);
+-	val |= DECON_UPDATE_STANDALONE_F;
+-	writel(val, ctx->regs + DECON_UPDATE);
+-
+-	/* Wait for vsync, as disable channel takes effect at next vsync */
+-	if (ch_enabled)
+-		decon_wait_for_vblank(ctx);
 +	writel_relaxed(val, ctx->regs + SHADOWCON);
  }
  
- static void decon_wait_for_vblank(struct decon_context *ctx)
-@@ -151,22 +153,22 @@ static void decon_clear_channels(struct decon_context *ctx)
- 
- 	/* Check if any channel is enabled. */
- 	for (win = 0; win < WINDOWS_NR; win++) {
--		val = readl(ctx->regs + WINCON(win));
-+		val = readl_relaxed(ctx->regs + WINCON(win));
- 
- 		if (val & WINCONx_ENWIN) {
- 			decon_shadow_protect_win(ctx, win, true);
- 
- 			val &= ~WINCONx_ENWIN;
--			writel(val, ctx->regs + WINCON(win));
-+			writel_relaxed(val, ctx->regs + WINCON(win));
- 			ch_enabled = 1;
- 
- 			decon_shadow_protect_win(ctx, win, false);
- 		}
- 	}
- 
--	val = readl(ctx->regs + DECON_UPDATE);
-+	val = readl_relaxed(ctx->regs + DECON_UPDATE);
- 	val |= DECON_UPDATE_STANDALONE_F;
--	writel(val, ctx->regs + DECON_UPDATE);
-+	writel_relaxed(val, ctx->regs + DECON_UPDATE);
- 
- 	/* Wait for vsync, as disable channel takes effect at next vsync */
- 	if (ch_enabled)
-@@ -178,7 +180,7 @@ static int decon_ctx_initialize(struct decon_context *ctx,
+ static int decon_ctx_initialize(struct decon_context *ctx,
+@@ -178,8 +137,6 @@ static int decon_ctx_initialize(struct decon_context *ctx,
  {
  	ctx->drm_dev = drm_dev;
  
 -	decon_clear_channels(ctx);
-+	/* decon_clear_channels(ctx); */
- 
+-
  	return exynos_drm_register_dma(drm_dev, ctx->dev, &ctx->dma_priv);
  }
-@@ -201,66 +203,37 @@ static u32 decon_calc_clkdiv(struct decon_context *ctx,
- 	return (clkdiv < 0x100) ? clkdiv : 0xff;
+ 
+@@ -189,78 +146,30 @@ static void decon_ctx_remove(struct decon_context *ctx)
+ 	exynos_drm_unregister_dma(ctx->drm_dev, ctx->dev, &ctx->dma_priv);
  }
  
--static void decon_commit(struct exynos_drm_crtc *crtc)
+-static u32 decon_calc_clkdiv(struct decon_context *ctx,
+-		const struct drm_display_mode *mode)
 +static void j2_decon_hw_init_if_stopped(struct decon_context *ctx)
  {
--	struct decon_context *ctx = crtc->ctx;
+-	unsigned long ideal_clk = mode->clock * 1000;
+-	u32 clkdiv;
+-
+-	/* Find the clock divider value that gets us closest to ideal_clk */
+-	clkdiv = DIV_ROUND_UP(clk_get_rate(ctx->vclk), ideal_clk);
++	if (readl_relaxed(ctx->regs + VIDCON0) == 0x7 &&
++	    readl_relaxed(ctx->regs + VIDOUTCON0) == 0x01000000 &&
++	    readl_relaxed(ctx->regs + VIDTCON0) == 0x0008000d)
++		return;
+ 
+-	return (clkdiv < 0x100) ? clkdiv : 0xff;
++	writel_relaxed(0x3, ctx->regs + VIDCON0);
++	writel_relaxed(0x01000000, ctx->regs + VIDOUTCON0);
++	writel_relaxed(0x00000101, ctx->regs + VCLKCON0);
++	writel_relaxed(0x0008000d, ctx->regs + VIDTCON0);
++	writel_relaxed(0x00230036, ctx->regs + VIDTCON2);
++	writel_relaxed(0x21c, ctx->regs + VIDW_WHOLE_X(0));
++	writel_relaxed(0x3c0, ctx->regs + VIDW_WHOLE_Y(0));
++	writel_relaxed(0x004363bf, ctx->regs + VIDOSD_B(0));
++	writel_relaxed(0x1, ctx->regs + SHADOWCON);
++	writel_relaxed(0x1, ctx->regs + DECON_UPDATE);
+ }
+ 
+ static void decon_commit(struct exynos_drm_crtc *crtc)
+ {
+ 	struct decon_context *ctx = crtc->ctx;
 -	struct drm_display_mode *mode = &crtc->base.state->adjusted_mode;
 -	u32 val, clkdiv;
 -
 -	/* nothing to do if we haven't set the mode yet */
 -	if (mode->htotal == 0 || mode->vtotal == 0)
-+	if (readl_relaxed(ctx->regs + VIDCON0) == 0x7 &&
-+	    readl_relaxed(ctx->regs + VIDOUTCON0) == 0x01000000 &&
-+	    readl_relaxed(ctx->regs + VIDTCON0) == 0x0008000d)
- 		return;
- 
+-		return;
+-
 -	if (!ctx->i80_if) {
 -		int vsync_len, vbpd, vfpd, hsync_len, hbpd, hfpd;
 -	      /* setup vertical timing values. */
@@ -605,7 +644,7 @@ index 3ab5d3586..dae496c6f 100644
 -
 -		val = VIDTCON1_VSPW(vsync_len - 1);
 -		writel(val, ctx->regs + VIDTCON1);
--
+ 
 -		/* setup horizontal timing values.  */
 -		hsync_len = mode->crtc_hsync_end - mode->crtc_hsync_start;
 -		hbpd = mode->crtc_htotal - mode->crtc_hsync_end;
@@ -625,25 +664,7 @@ index 3ab5d3586..dae496c6f 100644
 -	writel(val, ctx->regs + VIDTCON4);
 -
 -	writel(mode->vdisplay - 1, ctx->regs + LINECNT_OP_THRESHOLD);
-+	writel_relaxed(0x3, ctx->regs + VIDCON0);
-+	writel_relaxed(0x01000000, ctx->regs + VIDOUTCON0);
-+	writel_relaxed(0x00000101, ctx->regs + VCLKCON0);
-+	writel_relaxed(0x0008000d, ctx->regs + VIDTCON0);
-+	writel_relaxed(0x00230036, ctx->regs + VIDTCON2);
-+	writel_relaxed(0x21c, ctx->regs + VIDW_WHOLE_X(0));
-+	writel_relaxed(0x3c0, ctx->regs + VIDW_WHOLE_Y(0));
-+	writel_relaxed(0x004363bf, ctx->regs + VIDOSD_B(0));
-+	writel_relaxed(0x1, ctx->regs + SHADOWCON);
-+	writel_relaxed(0x1, ctx->regs + DECON_UPDATE);
-+	pr_info("j2-decon: init r=%px 000=%08x 004=%08x 130=%08x 234=%08x 610=%08x\n",
-+		ctx->regs,
-+		readl_relaxed(ctx->regs + VIDCON0),
-+		readl_relaxed(ctx->regs + VIDOUTCON0),
-+		readl_relaxed(ctx->regs + VIDW_WHOLE_X(0)),
-+		readl_relaxed(ctx->regs + VIDOSD_B(0)),
-+		readl_relaxed(ctx->regs + VIDTCON0));
-+}
- 
+-
 -	/*
 -	 * fields of register with prefix '_F' would be updated
 -	 * at vsync(same as dma start)
@@ -657,10 +678,7 @@ index 3ab5d3586..dae496c6f 100644
 -		writel(val, ctx->regs + VCLKCON1);
 -		writel(val, ctx->regs + VCLKCON2);
 -	}
-+static void decon_commit(struct exynos_drm_crtc *crtc)
-+{
-+	struct decon_context *ctx = crtc->ctx;
- 
+-
 -	val = readl(ctx->regs + DECON_UPDATE);
 -	val |= DECON_UPDATE_STANDALONE_F;
 -	writel(val, ctx->regs + DECON_UPDATE);
@@ -668,7 +686,7 @@ index 3ab5d3586..dae496c6f 100644
  }
  
  static int decon_enable_vblank(struct exynos_drm_crtc *crtc)
-@@ -269,7 +242,7 @@ static int decon_enable_vblank(struct exynos_drm_crtc *crtc)
+@@ -269,7 +178,7 @@ static int decon_enable_vblank(struct exynos_drm_crtc *crtc)
  	u32 val;
  
  	if (!test_and_set_bit(0, &ctx->irq_flags)) {
@@ -677,7 +695,7 @@ index 3ab5d3586..dae496c6f 100644
  
  		val |= VIDINTCON0_INT_ENABLE;
  
-@@ -279,7 +252,7 @@ static int decon_enable_vblank(struct exynos_drm_crtc *crtc)
+@@ -279,7 +188,7 @@ static int decon_enable_vblank(struct exynos_drm_crtc *crtc)
  			val |= VIDINTCON0_FRAMESEL0_VSYNC;
  		}
  
@@ -686,7 +704,7 @@ index 3ab5d3586..dae496c6f 100644
  	}
  
  	return 0;
-@@ -287,18 +260,7 @@ static int decon_enable_vblank(struct exynos_drm_crtc *crtc)
+@@ -287,18 +196,7 @@ static int decon_enable_vblank(struct exynos_drm_crtc *crtc)
  
  static void decon_disable_vblank(struct exynos_drm_crtc *crtc)
  {
@@ -706,7 +724,7 @@ index 3ab5d3586..dae496c6f 100644
  }
  
  static void decon_win_set_pixfmt(struct decon_context *ctx, unsigned int win,
-@@ -308,7 +270,7 @@ static void decon_win_set_pixfmt(struct decon_context *ctx, unsigned int win,
+@@ -308,7 +206,7 @@ static void decon_win_set_pixfmt(struct decon_context *ctx, unsigned int win,
  	int padding;
  	unsigned int shift = ctx->data->wincon_burstlen_shift;
  
@@ -715,7 +733,7 @@ index 3ab5d3586..dae496c6f 100644
  	val &= ~WINCONx_BPPMODE_MASK;
  
  	switch (fb->format->format) {
-@@ -371,7 +333,7 @@ static void decon_win_set_pixfmt(struct decon_context *ctx, unsigned int win,
+@@ -371,7 +269,7 @@ static void decon_win_set_pixfmt(struct decon_context *ctx, unsigned int win,
  		val |= WINCONx_BURSTLEN_8WORD(shift);
  	}
  
@@ -724,7 +742,7 @@ index 3ab5d3586..dae496c6f 100644
  }
  
  static void decon_win_set_colkey(struct decon_context *ctx, unsigned int win)
-@@ -383,8 +345,8 @@ static void decon_win_set_colkey(struct decon_context *ctx, unsigned int win)
+@@ -383,8 +281,8 @@ static void decon_win_set_colkey(struct decon_context *ctx, unsigned int win)
  
  	keycon1 = WxKEYCON1_COLVAL(0xffffffff);
  
@@ -735,7 +753,7 @@ index 3ab5d3586..dae496c6f 100644
  }
  
  static void decon_atomic_begin(struct exynos_drm_crtc *crtc)
-@@ -392,6 +354,7 @@ static void decon_atomic_begin(struct exynos_drm_crtc *crtc)
+@@ -392,6 +290,7 @@ static void decon_atomic_begin(struct exynos_drm_crtc *crtc)
  	struct decon_context *ctx = crtc->ctx;
  	int i;
  
@@ -743,7 +761,7 @@ index 3ab5d3586..dae496c6f 100644
  	for (i = 0; i < WINDOWS_NR; i++)
  		decon_shadow_protect_win(ctx, i, true);
  }
-@@ -403,6 +366,7 @@ static void decon_update_plane(struct exynos_drm_crtc *crtc,
+@@ -403,6 +302,7 @@ static void decon_update_plane(struct exynos_drm_crtc *crtc,
  				to_exynos_plane_state(plane->base.state);
  	struct decon_context *ctx = crtc->ctx;
  	struct drm_framebuffer *fb = state->base.fb;
@@ -751,7 +769,7 @@ index 3ab5d3586..dae496c6f 100644
  	int padding;
  	unsigned long val, alpha;
  	unsigned int last_x;
-@@ -412,29 +376,31 @@ static void decon_update_plane(struct exynos_drm_crtc *crtc,
+@@ -412,29 +312,28 @@ static void decon_update_plane(struct exynos_drm_crtc *crtc,
  	unsigned int pitch = fb->pitches[0];
  	unsigned int vidw_addr0_base = ctx->data->vidw_buf_start_base;
  
@@ -787,9 +805,6 @@ index 3ab5d3586..dae496c6f 100644
 +		writel_relaxed(fb->width + padding, ctx->regs + VIDW_WHOLE_X(win));
 +		writel_relaxed(fb->height, ctx->regs + VIDW_WHOLE_Y(win));
 +	}
-+	pr_info("j2-decon: plane win=%u addr=%08lx 130=%08x 234=%08x\n",
-+		win, val, readl_relaxed(ctx->regs + VIDW_WHOLE_X(0)),
-+		readl_relaxed(ctx->regs + VIDOSD_B(0)));
  
  	/* offset from the start of the buffer to read */
 -	writel(state->src.x, ctx->regs + VIDW_OFFSET_X(win));
@@ -799,7 +814,7 @@ index 3ab5d3586..dae496c6f 100644
  
  	DRM_DEV_DEBUG_KMS(ctx->dev, "start addr = 0x%lx\n",
  			(unsigned long)val);
-@@ -443,7 +409,7 @@ static void decon_update_plane(struct exynos_drm_crtc *crtc,
+@@ -443,7 +342,7 @@ static void decon_update_plane(struct exynos_drm_crtc *crtc,
  
  	val = VIDOSDxA_TOPLEFT_X(state->crtc.x) |
  		VIDOSDxA_TOPLEFT_Y(state->crtc.y);
@@ -808,7 +823,7 @@ index 3ab5d3586..dae496c6f 100644
  
  	last_x = state->crtc.x + state->crtc.w;
  	if (last_x)
-@@ -454,7 +420,7 @@ static void decon_update_plane(struct exynos_drm_crtc *crtc,
+@@ -454,7 +353,7 @@ static void decon_update_plane(struct exynos_drm_crtc *crtc,
  
  	val = VIDOSDxB_BOTRIGHT_X(last_x) | VIDOSDxB_BOTRIGHT_Y(last_y);
  
@@ -817,7 +832,7 @@ index 3ab5d3586..dae496c6f 100644
  
  	DRM_DEV_DEBUG_KMS(ctx->dev, "osd pos: tx = %d, ty = %d, bx = %d, by = %d\n",
  			state->crtc.x, state->crtc.y, last_x, last_y);
-@@ -464,13 +430,13 @@ static void decon_update_plane(struct exynos_drm_crtc *crtc,
+@@ -464,13 +363,13 @@ static void decon_update_plane(struct exynos_drm_crtc *crtc,
  			VIDOSDxC_ALPHA0_G_F(0x0) |
  			VIDOSDxC_ALPHA0_B_F(0x0);
  
@@ -833,7 +848,7 @@ index 3ab5d3586..dae496c6f 100644
  
  	decon_win_set_pixfmt(ctx, win, fb);
  
-@@ -479,17 +445,35 @@ static void decon_update_plane(struct exynos_drm_crtc *crtc,
+@@ -479,17 +378,35 @@ static void decon_update_plane(struct exynos_drm_crtc *crtc,
  		decon_win_set_colkey(ctx, win);
  
  	/* wincon */
@@ -875,7 +890,7 @@ index 3ab5d3586..dae496c6f 100644
  }
  
  static void decon_disable_plane(struct exynos_drm_crtc *crtc,
-@@ -503,13 +487,13 @@ static void decon_disable_plane(struct exynos_drm_crtc *crtc,
+@@ -503,13 +420,13 @@ static void decon_disable_plane(struct exynos_drm_crtc *crtc,
  	decon_shadow_protect_win(ctx, win, true);
  
  	/* wincon */
@@ -893,7 +908,7 @@ index 3ab5d3586..dae496c6f 100644
  }
  
  static void decon_atomic_flush(struct exynos_drm_crtc *crtc)
-@@ -517,6 +501,7 @@ static void decon_atomic_flush(struct exynos_drm_crtc *crtc)
+@@ -517,6 +434,7 @@ static void decon_atomic_flush(struct exynos_drm_crtc *crtc)
  	struct decon_context *ctx = crtc->ctx;
  	int i;
  
@@ -901,7 +916,7 @@ index 3ab5d3586..dae496c6f 100644
  	for (i = 0; i < WINDOWS_NR; i++)
  		decon_shadow_protect_win(ctx, i, false);
  	exynos_crtc_handle_event(crtc);
-@@ -524,19 +509,12 @@ static void decon_atomic_flush(struct exynos_drm_crtc *crtc)
+@@ -524,19 +442,12 @@ static void decon_atomic_flush(struct exynos_drm_crtc *crtc)
  
  static void decon_init(struct decon_context *ctx)
  {
@@ -927,7 +942,7 @@ index 3ab5d3586..dae496c6f 100644
  }
  
  static void decon_atomic_enable(struct exynos_drm_crtc *crtc)
-@@ -551,6 +529,7 @@ static void decon_atomic_enable(struct exynos_drm_crtc *crtc)
+@@ -551,6 +462,7 @@ static void decon_atomic_enable(struct exynos_drm_crtc *crtc)
  	}
  
  	decon_init(ctx);
@@ -935,7 +950,7 @@ index 3ab5d3586..dae496c6f 100644
  
  	/* if vblank was enabled status, enable it again. */
  	if (test_and_clear_bit(0, &ctx->irq_flags))
-@@ -569,6 +548,7 @@ static void decon_atomic_disable(struct exynos_drm_crtc *crtc)
+@@ -569,6 +481,7 @@ static void decon_atomic_disable(struct exynos_drm_crtc *crtc)
  	 * suspend that connector. Otherwise we might try to scan from
  	 * a destroyed buffer later.
  	 */
@@ -943,7 +958,7 @@ index 3ab5d3586..dae496c6f 100644
  	for (i = 0; i < WINDOWS_NR; i++)
  		decon_disable_plane(crtc, &ctx->planes[i]);
  
-@@ -592,11 +572,11 @@ static irqreturn_t decon_irq_handler(int irq, void *dev_id)
+@@ -592,11 +505,11 @@ static irqreturn_t decon_irq_handler(int irq, void *dev_id)
  	struct decon_context *ctx = (struct decon_context *)dev_id;
  	u32 val, clear_bit;
  
@@ -957,7 +972,7 @@ index 3ab5d3586..dae496c6f 100644
  
  	/* check the crtc is detached already from encoder */
  	if (!ctx->drm_dev)
-@@ -633,6 +613,7 @@ static int decon_bind(struct device *dev, struct device *master, void *data)
+@@ -633,6 +546,7 @@ static int decon_bind(struct device *dev, struct device *master, void *data)
  		return ret;
  	}
  
@@ -965,7 +980,7 @@ index 3ab5d3586..dae496c6f 100644
  	for (i = 0; i < WINDOWS_NR; i++) {
  		ctx->configs[i].pixel_formats = decon_formats;
  		ctx->configs[i].num_pixel_formats = ARRAY_SIZE(decon_formats);
-@@ -783,59 +764,14 @@ static void decon_remove(struct platform_device *pdev)
+@@ -783,59 +697,14 @@ static void decon_remove(struct platform_device *pdev)
  
  static int exynos7_decon_suspend(struct device *dev)
  {
