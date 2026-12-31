@@ -1650,6 +1650,36 @@ index f3c0d1006..e546c1587 100644
  obj-$(CONFIG_MACSMC_POWER)	+= macsmc-power.o
  obj-$(CONFIG_CHARGER_MAX77759)	+= max77759_charger.o
 +obj-$(CONFIG_FUEL_GAUGE_SM5703)	+= sm5703_fuelgauge.o
+diff --git a/drivers/rtc/Kconfig b/drivers/rtc/Kconfig
+index 73ec9230e..019838afa 100644
+--- a/drivers/rtc/Kconfig
++++ b/drivers/rtc/Kconfig
+@@ -2200,6 +2200,13 @@ config RTC_DRV_S32G
+ 
+ comment "HID Sensor RTC drivers"
+ 
++config RTC_DRV_S2MPU04
++	tristate "Samsung S2MPU04 PMIC RTC (standalone I2C)"
++	depends on I2C
++	help
++	  Minimal standalone RTC driver for the Samsung S2MPU04 PMIC RTC bank
++	  used on Exynos 3475 (Samsung Galaxy J2 / SM-J200F).
++
+ config RTC_DRV_HID_SENSOR_TIME
+ 	tristate "HID Sensor Time"
+ 	depends on USB_HID
+diff --git a/drivers/rtc/Makefile b/drivers/rtc/Makefile
+index 46f1a0fc2..2a0b9094e 100644
+--- a/drivers/rtc/Makefile
++++ b/drivers/rtc/Makefile
+@@ -180,6 +180,7 @@ obj-$(CONFIG_RTC_DRV_SPEAR)	+= rtc-spear.o
+ obj-$(CONFIG_RTC_DRV_STARFIRE)	+= rtc-starfire.o
+ obj-$(CONFIG_RTC_DRV_STK17TA8)	+= rtc-stk17ta8.o
+ obj-$(CONFIG_RTC_DRV_ST_LPC)	+= rtc-st-lpc.o
++obj-$(CONFIG_RTC_DRV_S2MPU04)	+= rtc-s2mpu04.o
+ obj-$(CONFIG_RTC_DRV_STM32) 	+= rtc-stm32.o
+ obj-$(CONFIG_RTC_DRV_STMP)	+= rtc-stmp3xxx.o
+ obj-$(CONFIG_RTC_DRV_SUN4V)	+= rtc-sun4v.o
 diff --git a/drivers/soc/samsung/exynos-chipid.c b/drivers/soc/samsung/exynos-chipid.c
 index ad41691cf..6eb744bf8 100644
 --- a/drivers/soc/samsung/exynos-chipid.c

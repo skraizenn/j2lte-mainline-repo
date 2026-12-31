@@ -435,6 +435,25 @@
 		status = "okay";
 	};
 
+	hsi2c_2: i2c@104c0000 {
+		compatible = "samsung,exynos7-hsi2c";
+		reg = <0x104c0000 0x2000>;
+		interrupts = <GIC_SPI 384 IRQ_TYPE_LEVEL_HIGH>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&hs_i2c2_bus>;
+		clocks = <&cmu_mif CLK_ACLK_MIF_FIX_50_PCLK_HSI2C_MIF_PCLK>;
+		clock-names = "hsi2c";
+		clock-frequency = <400000>;
+		status = "okay";
+
+		rtc@6 {
+			compatible = "samsung,s2mpu04-rtc";
+			reg = <0x06>;
+		};
+	};
+
 	usb@13580000 {
 		compatible = "samsung,s3c6400-hsotg";
 		reg = <0x13580000 0x10000>;

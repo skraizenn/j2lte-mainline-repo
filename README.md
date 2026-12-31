@@ -16,6 +16,7 @@ Mainline Linux `6.10-rc7` (`ivoszbg/linux`, `dee7e914e7da210366173f88353be8a23eb
 - **Phosh 0.59** (`simpledrm` + `squeekboard` + `gnome-control-center` with `gsd-rfkill` & `XDG_CURRENT_DESKTOP=Phosh:GNOME`)
 
 ## Known Issues / WIP
+- **Hardware RTC (`s2mpu04-rtc` `2-0006` on `hsi2c@104c0000`)**: **WORKING on Linux `7.4.0`!** (`samsung,exynos7-hsi2c`, standalone `rtc-s2mpu04.c`, registered as `/dev/rtc0`, ticks across reboots).
 - **USB gadget (`dwc2@13580000`)**: **WORKING on Linux `7.4.0`!** (`0525:a4a2` High-Speed `RNDIS/Ethernet Gadget`, `cdc_ether`, enumerates automatically on cold boot).
   - Exact Exynos 3475 fixes applied:
     - `clk-exynos3475.c`: `CLK_MOUT_PHYCLK_USBOTG_OTG20_PHYCLOCK_USER` (`0x13730220`) gate bit `26 -> 12`.
