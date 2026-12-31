@@ -48,8 +48,8 @@
 		regulator-max-microvolt = <3000000>;
 		gpio = <&gpc3 2 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
-		regulator-boot-on;
-		regulator-always-on;
+		startup-delay-us = <100000>;
+		off-on-delay-us = <150000>;
 	};
 
 	disp_vdd: regulator-disp-vdd {

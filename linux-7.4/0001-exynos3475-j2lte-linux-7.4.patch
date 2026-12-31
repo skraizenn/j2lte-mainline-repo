@@ -1147,6 +1147,29 @@ index 2178e03e4..caf3724a9 100644
  	if (IS_ERR(ctx->reset_gpio)) {
  		ret = PTR_ERR(ctx->reset_gpio);
  		dev_err(dev, "Failed to get reset-gpios: %d\n", ret);
+diff --git a/drivers/input/touchscreen/zinitix.c b/drivers/input/touchscreen/zinitix.c
+index 7bb2d1f4d..dfa21136f 100644
+--- a/drivers/input/touchscreen/zinitix.c
++++ b/drivers/input/touchscreen/zinitix.c
+@@ -362,10 +362,16 @@ static int zinitix_init_regulators(struct bt541_ts_data *bt541)
+ 
+ static int zinitix_send_power_on_sequence(struct bt541_ts_data *bt541)
+ {
+-	int error;
++	int error = -ENXIO;
++	int i;
+ 	struct i2c_client *client = bt541->client;
+ 
+-	error = zinitix_write_u16(client, 0xc000, 0x0001);
++	for (i = 0; i < 3; i++) {
++		error = zinitix_write_u16(client, 0xc000, 0x0001);
++		if (!error)
++			break;
++		msleep(50);
++	}
+ 	if (error) {
+ 		dev_err(&client->dev,
+ 			"Failed to send power sequence(vendor cmd enable)\n");
 diff --git a/drivers/mmc/host/dw_mmc-exynos.c b/drivers/mmc/host/dw_mmc-exynos.c
 index 6616f0cf9..ca1b4c16a 100644
 --- a/drivers/mmc/host/dw_mmc-exynos.c
