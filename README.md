@@ -49,16 +49,6 @@ Proprietary Broadcom firmware blobs are intentionally excluded from this public 
 - `brcmfmac43430-sdio.txt` (WiFi NVRAM)
 - `BCM43430A1.hcd` (Bluetooth patchram, renamed from `bcm43438A1_*.hcd`)
 
-## Linux 7.4.0 Port (`linux-7.4/`)
-Full Exynos 3475 + SM-J200F port rebased onto upstream **`torvalds/linux` `v7.4`** (`87b69755cfd30f028f8f8822a7f1ea88036f7d88`).
-Verified on real hardware:
-- 4/4 Cortex-A7 SMP + L1/L2 D-Cache (`Linux samsung-j2lte 7.4.0-dirty armv7l`)
-- microSD R/W (`mmcblk0p1`) and internal eMMC read (`mmcblk2p1..p23`, all 23 GPT partitions)
-- WiFi (`BCM43430/1`, `brcmfmac`) and Bluetooth (`BCM43438`, `UP RUNNING`, `build 0112`, 249/249 cmds, 0 errors)
-- Touchscreen (`Zinitix BT431`), hardware buttons (`gpio_keys`), battery gauge (`SM5703`), `reboot`/`poweroff`
-- Mali-T720 GPU (`panfrost 1.7.0`, `/dev/dri/renderD129`)
-- **Native `exynos-drm` (`card0`, `DSI-1`, `DECON` + `DSIM` + `s6e88a0-ams452ef01` + `GIC-0 228` VSYNC IRQ) running Phosh 0.59 + Touch**
-
 ## Build and install
 
 Use [`INSTALL.md`](INSTALL.md) for the complete procedure. It builds the Linux
